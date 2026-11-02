@@ -1299,6 +1299,16 @@ function renderFileSection(title, files, withActions, job) {
     chips.appendChild(chip);
   }
   section.appendChild(chips);
+
+  // 产物多于一个时给个打包下载：转 100 张图总不能让用户点 100 次
+  if (withActions && job && job.id && files.length > 1) {
+    section.appendChild(el('a', {
+      class: 'btn tiny ghost',
+      href: `/api/jobs/${encodeURIComponent(job.id)}/zip`,
+      text: `打包下载 (${files.length})`,
+      title: '把这些产物打成一个 zip 一次下完',
+    }));
+  }
   return section;
 }
 

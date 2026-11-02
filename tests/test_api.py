@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import io
 import json
 import time
+import zipfile
 from pathlib import Path
+
+from app import config
 
 
 def wait_done(client, job_id: str, timeout: float = 60.0) -> dict:
@@ -107,6 +111,41 @@ def test_image_convert_job_end_to_end(client, sample_jpg: Path):
 
     assert client.delete(f"/api/jobs/{job['id']}").status_code == 200
     assert client.get(f"/api/jobs/{job['id']}").status_code == 404
+
+
+def test_outputs_zip_bundles_every_output(client, sample_jpg: Path, sample_png: Path):
+    """多产物任务能一次打包下载；zip 不能被算成产物，也不该留在磁盘上。"""
+    r = client.post(
+        "/api/jobs",
+        data={"kind": "image", "op": "convert", "params": json.dumps({"format": "png"})},
+        files=[upload(sample_jpg), upload(sample_png)],
+    )
+    assert r.status_code == 202, r.text
+    job = wait_done(client, r.json()["id"])
+    assert job["status"] == "done", job
+    names = sorted(o["name"] for o in job["outputs"])
+    assert len(names) == 2
+
+    zr = client.get(f"/api/jobs/{job['id']}/zip")
+    assert zr.status_code == 200, zr.text
+    assert zr.headers["content-type"] == "application/zip"
+    assert "attachment" in zr.headers["content-disposition"]
+
+    with zipfile.ZipFile(io.BytesIO(zr.content)) as zf:
+        assert sorted(zf.namelist()) == names
+        # 每个成员都得是完整的 PNG，不是空壳
+        for name in names:
+            assert zf.read(name)[:8] == b"\x89PNG\r\n\x1a\n"
+
+    # zip 写在 .tmp 而不是 out/：产物列表不能被自己污染
+    again = client.get(f"/api/jobs/{job['id']}").json()
+    assert sorted(o["name"] for o in again["outputs"]) == names
+
+    # 响应发完后临时 zip 应被清理
+    assert not (config.TMP_DIR / "zips" / f"{job['id']}.zip").exists()
+
+    assert client.get("/api/jobs/does-not-exist/zip").status_code == 404
+    client.delete(f"/api/jobs/{job['id']}")
 
 
 def test_pdf_merge_job_and_preview(client, sample_pdf: Path):

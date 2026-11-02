@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 
 from .. import config, convert, storage
@@ -163,6 +163,26 @@ def download_output(job_id: str, name: str) -> FileResponse:
     if path is None:
         raise HTTPException(status_code=404, detail="文件不存在或已被清理。")
     return FileResponse(path, media_type=_media_type(path), filename=path.name)
+
+
+@router.get("/{job_id}/zip")
+def download_outputs_zip(job_id: str, background: BackgroundTasks) -> FileResponse:
+    """把该任务的全部产物打成一个 zip 下载（一次转 100 张图就不用点 100 次）。"""
+    if storage.read_record(job_id) is None:
+        raise HTTPException(status_code=404, detail="任务不存在或已被清理。")
+
+    archive = storage.zip_outputs(job_id)
+    if archive is None:
+        raise HTTPException(status_code=404, detail="这个任务还没有产物可以打包。")
+
+    # 响应发完之后再删临时 zip，不占着磁盘
+    background.add_task(storage.discard, archive)
+    return FileResponse(
+        archive,
+        media_type="application/zip",
+        filename=f"{job_id}.zip",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.get("/{job_id}/preview/{name}")

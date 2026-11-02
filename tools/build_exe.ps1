@@ -86,6 +86,35 @@ if ((Invoke-Native -Exe $Python -Arguments @('-c', 'import PyInstaller')) -ne 0)
     }
 }
 
+# 依赖漂移检查（只告警不中断）：确保打出来的 exe 用的就是验证过的那套依赖
+$LockFile = Join-Path $Root 'requirements.lock'
+if (Test-Path -LiteralPath $LockFile) {
+    $locked = @{}
+    foreach ($line in (Get-Content -LiteralPath $LockFile -Encoding UTF8)) {
+        if ($line -match '^([A-Za-z0-9_.\-]+)==(.+)$') { $locked[$Matches[1].ToLower()] = $Matches[2].Trim() }
+    }
+    $installed = @{}
+    foreach ($line in (& $Python -m pip freeze --exclude-editable --disable-pip-version-check)) {
+        if ($line -match '^([A-Za-z0-9_.\-]+)==(.+)$') { $installed[$Matches[1].ToLower()] = $Matches[2].Trim() }
+    }
+    $drift = @()
+    foreach ($name in $locked.Keys) {
+        if (-not $installed.ContainsKey($name)) {
+            $drift += "$name 缺失（锁定 $($locked[$name])）"
+        } elseif ($installed[$name] -ne $locked[$name]) {
+            $drift += "$name 装的是 $($installed[$name])，锁的是 $($locked[$name])"
+        }
+    }
+    if ($drift.Count -gt 0) {
+        Write-Host '    [警告] 当前环境和 requirements.lock 不一致：' -ForegroundColor Yellow
+        $drift | Select-Object -First 8 | ForEach-Object { Write-Host "      - $_" -ForegroundColor Yellow }
+        if ($drift.Count -gt 8) { Write-Host "      …共 $($drift.Count) 项" -ForegroundColor Yellow }
+        Write-Host '           打出来的 exe 与已验证的组合不同，建议先对齐再发布。' -ForegroundColor Yellow
+    } else {
+        Write-Host '    依赖锁定  : 与 requirements.lock 完全一致'
+    }
+}
+
 $Icon = Join-Path $Root 'packaging\docpix.ico'
 if (-not (Test-Path -LiteralPath $Icon)) {
     Write-Host '    图标缺失，重新生成…'

@@ -51,7 +51,7 @@ FastAPI 后端 + 零构建中文前端，全部引擎以**独立进程**方式�
 
 ### 2.0 方式一：下载 exe（不想装 Python 就用这个）
 
-到 [Releases](../../releases) 下载 `docpix-v1.0.0-win64.zip`（约 67 MB），
+到 [Releases](../../releases) 下载 `docpix-v1.1.0-win64.zip`（约 68 MB），
 解压到任意目录（**建议避开需要管理员权限的路径**，例如放在 `D:\docpix`），
 双击 `docpix.exe` 即可，浏览器会自动打开 <http://127.0.0.1:8765>。
 压缩包内已有 `使用说明.txt`。
@@ -105,7 +105,7 @@ powershell -ExecutionPolicy Bypass -File tools\fetch_tesseract.ps1   # Tesseract
 ### 2.4 自己打包 exe
 
 ```powershell
-.\tools\build_exe.ps1            # 产出 dist\docpix\ 与 dist\docpix-v1.0.0-win64.zip
+.\tools\build_exe.ps1            # 产出 dist\docpix\ 与 dist\docpix-v1.1.0-win64.zip
 .\tools\build_exe.ps1 -SkipZip   # 只要目录，不压缩
 ```
 
@@ -149,6 +149,7 @@ powershell -ExecutionPolicy Bypass -File tools\fetch_tesseract.ps1   # Tesseract
 | `POST` | `/api/jobs/{id}/cancel` | 取消 |
 | `DELETE` | `/api/jobs/{id}` | 删除任务与产物 |
 | `GET` | `/api/jobs/{id}/files/{name}` | 下载产物 |
+| `GET` | `/api/jobs/{id}/zip` | 把全部产物打成一个 zip 下载（产物多于一个时前端会显示按钮） |
 | `GET` | `/api/jobs/{id}/preview/{name}` | 在线预览（PDF→PNG、图片缩放、文本） |
 
 ```bash
@@ -183,7 +184,7 @@ docpix/
 ├─ packaging/            docpix.ico + version_info.txt（打包资源）
 ├─ var/jobs/<id>/        任务数据：meta.json + in/ + out/
 ├─ tools/                env / fetch_engines / fetch_tesseract / build_exe / make_icon
-├─ tests/                pytest（86 个用例）
+├─ tests/                pytest（101 个用例）
 │  └─ e2e/               端到端工具：make_fixtures / exe_smoke / ui_e2e（手工跑）
 ├─ docpix.spec           PyInstaller 打包配置
 ├─ CHANGELOG.md          版本更新日志
@@ -208,11 +209,40 @@ docpix 本体是 **MIT**（见 [LICENSE](LICENSE)）。为了守住这一点：
 ## 7. 开发与测试
 
 ```powershell
+# 推荐：用锁文件复现一套已验证过的依赖
+.\.venv\Scripts\python.exe -m pip install -r requirements.lock
+# 或者从零安装（不锁版本，跟随上游最新）
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+
+# 测试
 .\.venv\Scripts\python.exe -m pytest                  # 全部（含真实引擎用例）
 .\.venv\Scripts\python.exe -m pytest -m "not engines"  # 只跑纯 Python 部分
 .\.venv\Scripts\python.exe -m pytest -m engines        # 只跑 LibreOffice/Pandoc/Tesseract 链路
 ```
+
+### 依赖锁定
+
+`requirements.txt` 用的是 `>=` 约束，跟着上游走 —— 好处是不用手动升级，坏处是上游
+发个破坏性大版本时，代码会在别人机器上直接崩（本仓库就踩过：`pypdf` 7.0 要移除
+`replace_contents`）。所以另有一份 **`requirements.lock`**：
+
+* `pip install -r requirements.lock` 复现出与验证时完全一致的组合（含 OCR、pytest、ruff、PyInstaller）；
+* 由 `tools\lock_requirements.ps1` 生成，**不要手改**；
+* `tools\build_exe.ps1` 打包时会比对当前环境与锁文件，不一致就打出黄色告警 ——
+  避免"打出来的 exe 和验证过的不是同一套依赖"。
+
+### 持续集成（GitHub Actions）
+
+`.github/workflows/ci.yml` 在每次 push / PR 时跑：
+
+| Job | 平台 | 内容 | 是否阻断 |
+| --- | --- | --- | --- |
+| `lint` | ubuntu | `ruff check app tests`（ruff 版本从锁文件读） | 阻断 |
+| `test` | windows | `pytest -m "not engines"`，依赖按 `requirements.lock` 装 | 阻断 |
+| `test-linux` | ubuntu | 同上 | **不阻断**（docpix 只正式支持 Windows，这一项用来尽早发现写死 Windows 路径之类的问题） |
+
+外部引擎（LibreOffice / Pandoc / Tesseract）体积太大、不适合塞进 CI，所以相关用例用
+`engines` 标记隔离，由本地在发版前手工跑完。
 
 * `tests/test_convert_plan.py` 断言链路规划结果（含「Pandoc 没有 xlsx writer」这类回归）。
 * `tests/test_imageops.py`、`tests/test_pdfops.py` 覆盖各个引擎函数。
@@ -243,7 +273,8 @@ PDF 预览 / 合并 / 转图片，以及 OCR **两条**链路（图片走 tesser
 
 1. **PowerShell 5.1 只认 UTF-8 with BOM**：`tools/*.ps1` 里全是中文注释，存成无 BOM 的
    UTF-8 会被按 ANSI（GBK）解码，直接把语法读崩。新增/修改 `.ps1` 后务必确认文件头是
-   `EF BB BF`。
+   `EF BB BF` —— 有些编辑器/工具在保存时会悄悄把 BOM 去掉，所以这条已经固化成
+   `tests/test_tools_encoding.py`（缺 BOM 直接测试失败，不用再靠人眼查）。
 2. **`msiexec /a` 必须提权**：非管理员会以 1603 失败，日志里是
    `2203 ... C:\WINDOWS\Installer\inprogressinstallinfo.ipi`。脚本会自动弹 UAC。
 3. **Pandoc 不会产 PDF**：`pandoc --list-output-formats` 里没有 pdf，必须 `md→html→(LibreOffice)→pdf`。

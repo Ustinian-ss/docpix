@@ -225,6 +225,15 @@ if (rec && rec.status === 'done') {
     await sleep(500);
   }
   check('当前任务卡片上的产物下载链接数 = 3（按唯一 URL 计）', chips === 3, String(chips));
+  const zipLink = await ev(`(() => {
+    const card = [...document.querySelectorAll('#jobs-list .job')].find((r) =>
+      (r.querySelector('.job-id')?.textContent || '').includes(${JSON.stringify(shortId(rec.id))}));
+    if (!card) return null;
+    const a = [...card.querySelectorAll('a[href*="/zip"]')][0];
+    return a ? { href: a.getAttribute('href'), text: a.textContent } : null;
+  })()`);
+  check('多产物任务卡片有「打包下载」入口',
+    !!zipLink && /\/api\/jobs\/[^/]+\/zip$/.test(zipLink.href), JSON.stringify(zipLink));
   const wire = rec.params || {};
   check('wire 里 params.format 透传到任务记录', wire.format === 'png', JSON.stringify(wire).slice(0, 120));
 }

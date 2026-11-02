@@ -29,10 +29,11 @@ powershell -ExecutionPolicy Bypass -File tools\fetch_tesseract.ps1
 .\.venv\Scripts\python.exe tests\e2e\exe_smoke.py --launch dist\docpix --engines
 ```
 
-覆盖：版本/许可、四个引擎探测、PNG→WebP、`to_ico`（扩展名 + ICO 魔数）、
-HEIC 解码（libheif）、三图拼接、`md→pdf`（pandoc + LibreOffice 两跳，并校验
-记录里的链路）、PDF 预览（pdfium）、PDF 合并（pikepdf）、PDF 转图片、
-OCR（`ocrmypdf` 子进程重入）**并校验产物的可检索文本层**、任务列表。
+覆盖：版本与源码一致、许可、四个引擎探测、PNG→WebP、`to_ico`（扩展名 + ICO 魔数）、
+HEIC 解码（libheif）、三图拼接、**多产物打包下载（zip 内容校验）**、`md→pdf`（pandoc +
+LibreOffice 两跳，并校验记录里的链路）、PDF 预览（pdfium）、PDF 合并（pikepdf）、
+PDF 转图片、OCR（`ocrmypdf` 子进程重入）**并校验产物的可检索文本层**、任务列表，
+共 31 项断言。
 
 `--launch` 模式下工作目录（含 `smoke.log`）会保留，便于排查。
 
@@ -45,7 +46,7 @@ OCR（`ocrmypdf` 子进程重入）**并校验产物的可检索文本层**、�
     --user-data-dir=$env:TEMP\docpix-edge `
     http://127.0.0.1:8765/
 
-# 另一终端跑断言（65 项：标签页、操作下拉、参数表单、真实上传→任务→产物、预览弹窗…）
+# 另一终端跑断言（66 项：标签页、操作下拉、参数表单、真实上传→任务→产物、预览弹窗…）
 node tests\e2e\ui_e2e.mjs
 ```
 

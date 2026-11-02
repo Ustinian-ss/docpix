@@ -23,6 +23,7 @@ import shutil
 import threading
 import time
 import uuid
+import zipfile
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -235,6 +236,56 @@ def find_output(job_id: str, name: str) -> Path | None:
     return candidate if candidate.is_file() else None
 
 
+#: 本身已是压缩格式的产物：打包时用 ZIP_STORED，省 CPU 又几乎不损失体积
+_ZIP_STORED_EXTS = frozenset({
+    ".jpg", ".jpeg", ".png", ".webp", ".avif", ".heic", ".heif", ".gif",
+    ".pdf", ".zip", ".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp",
+    ".epub", ".gz", ".bz2", ".xz", ".7z", ".rar", ".mp3", ".mp4",
+})
+
+
+def zip_outputs(job_id: str) -> Path | None:
+    """把一个任务的全部产物打成一个 zip，返回 zip 路径；没有产物则返回 ``None``。
+
+    zip 落在 ``.tmp/zips/`` 而**不是** ``out/`` —— 否则它自己会被当成产物列出来，
+    下载一次多一个文件，越滚越大。调用方负责用完后删除。
+    """
+    files = sorted(f for f in iter_outputs(job_id) if f.is_file())
+    if not files:
+        return None
+
+    target_dir = config.TMP_DIR / "zips"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / f"{safe_name(job_id, 'job')}.zip"
+
+    # 先写 .part 再原子替换：同一个任务被并发点两次下载也不会读到半个 zip
+    partial = target.with_name(target.name + ".part")
+    try:
+        with zipfile.ZipFile(partial, "w") as zf:
+            for item in files:
+                compress = (
+                    zipfile.ZIP_STORED
+                    if item.suffix.lower() in _ZIP_STORED_EXTS
+                    else zipfile.ZIP_DEFLATED
+                )
+                zf.write(item, arcname=item.name, compress_type=compress)
+        os.replace(partial, target)
+    except Exception:
+        partial.unlink(missing_ok=True)
+        raise
+    return target
+
+
+def discard(path: Path | None) -> None:
+    """尽力删除一个临时文件（打包下载完后的清理用）。"""
+    if path is None:
+        return
+    try:
+        Path(path).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def kind_of(path: Path | str) -> str:
     ext = Path(path).suffix.lower()
     if ext in config.IMAGE_EXTS:
@@ -291,5 +342,6 @@ def cleanup(*, job_seconds: int | None = None, output_seconds: int | None = None
 __all__ = [
     "JobPaths", "safe_name", "new_id", "unique_path", "paths", "ensure_job",
     "save_upload", "write_record", "read_record", "list_records", "delete_job",
-    "dir_size", "iter_outputs", "find_output", "kind_of", "cleanup",
+    "dir_size", "iter_outputs", "find_output", "zip_outputs", "discard",
+    "kind_of", "cleanup",
 ]

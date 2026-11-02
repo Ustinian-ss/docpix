@@ -14,7 +14,7 @@
    这样连「转换 / OCR」这类需要外部引擎的链路也能一起验证；不加则只验证
    免引擎的部分（图片处理、PDF 处理），引擎相关用例会如实报 FAIL。
 
-覆盖图片互转、to_ico、HEIC 解码、多图拼接、md→pdf（pandoc+LibreOffice）、
+覆盖图片互转、to_ico、HEIC 解码、多图拼接、多产物打包下载、md→pdf（pandoc+LibreOffice）、
 PDF 预览（pdfium）、PDF 合并（pikepdf）、PDF 转图片、OCR（ocrmypdf 子进程重入）
 以及 OCR 产物的可检索文本层。
 """
@@ -32,6 +32,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -93,6 +94,18 @@ def run_job(label: str, kind: str, op: str, params: dict, files: list[Path], tim
 def fetch(url: str) -> bytes:
     with urllib.request.urlopen(BASE + url, timeout=120) as r:
         return r.read()
+
+
+def _expected_version() -> str:
+    """从仓库里的 app/__init__.py 读版本号；读不到就返回空串。"""
+    init = ROOT / "app" / "__init__.py"
+    try:
+        for line in init.read_text(encoding="utf-8").splitlines():
+            if line.startswith("__version__"):
+                return line.split("=", 1)[1].strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return ""
 
 
 def head(data: bytes, n: int = 4) -> str:
@@ -207,8 +220,14 @@ def main() -> int:
         # 1. 引擎与健康
         with urllib.request.urlopen(f"{BASE}/api/system", timeout=10) as r:
             info = json.load(r)
-        check("版本与许可", info.get("version") == "1.0.0" and info.get("license") == "MIT",
-              f"{info.get('version')} / {info.get('license')}")
+        # 期望版本从 app/__init__.py 读，避免每次发版都要来改这里
+        expected = _expected_version()
+        if expected:
+            check("版本号与源码一致", info.get("version") == expected,
+                  f"服务 {info.get('version')} / 源码 {expected}")
+        else:
+            check("版本号可读", bool(info.get("version")), str(info.get("version")))
+        check("许可为 MIT", info.get("license") == "MIT", str(info.get("license")))
         engines = {e["key"]: e["available"] for e in info["engines"]}
         check("四个引擎都被识别", all(engines.values()), json.dumps(engines))
         with urllib.request.urlopen(f"{BASE}/api/system/health", timeout=10) as r:
@@ -242,6 +261,22 @@ def main() -> int:
         if rec:
             data = fetch(rec["outputs"][0]["url"])
             check("拼接产物是 PNG", head(data) == "137,80,78,71", f"{len(data)}B")
+
+        # 多产物一次打包下载
+        rec = run_job("图片 三张一起转 WebP", "image", "convert", {"format": "webp"},
+                      [fx / "img_a.png", fx / "img_b.png", fx / "img_c.png"], args.timeout)
+        if rec and len(rec["outputs"]) == 3:
+            zdata = fetch(f"/api/jobs/{rec['id']}/zip")
+            try:
+                with zipfile.ZipFile(io.BytesIO(zdata)) as zf:
+                    names = zf.namelist()
+                    members_ok = all(zf.read(n)[8:12] == b"WEBP" for n in names)
+                check("打包下载是合法 zip 且含全部 3 个产物",
+                      len(names) == 3 and members_ok, f"{len(names)} 项 / {len(zdata)}B")
+            except zipfile.BadZipFile as exc:
+                check("打包下载是合法 zip", False, f"{exc} / {len(zdata)}B")
+        elif rec:
+            check("三图转换应有 3 个产物", False, str(len(rec["outputs"])))
 
         # 3. 转换链路（pandoc + LibreOffice 两跳）
         conv = run_job("转换 md→pdf（pandoc+office）", "convert", "convert", {"target": "pdf"},

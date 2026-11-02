@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: ruff
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      # 版本从 requirements.lock 里取，避免这里和锁文件各写一个版本号后漂移
+      - name: Install ruff (pinned by requirements.lock)
+        shell: bash
+        run: pip install "$(grep -iE '^ruff==' requirements.lock)"
+
+      - name: Lint
+        run: ruff check app tests
+
+  test:
+    name: pytest / windows / py3.13
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements.lock
+
+      - name: Install dependencies (locked)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.lock
+
+      # 外部引擎（LibreOffice / Pandoc / Tesseract）不在 CI 里下载：
+      # 它们由 tools/*.ps1 按需获取，体积太大。相关用例用 engines 标记隔离。
+      - name: Run tests
+        run: pytest -m "not engines"
+
+  test-linux:
+    # 参考性检查：docpix 目前只正式支持 Windows，这里只用来尽早发现
+    # 「不小心写死了 Windows 路径」之类的问题，失败不阻断合并。
+    name: pytest / linux / 参考
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements.lock
+
+      - name: Install dependencies (locked)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.lock
+
+      - name: Run tests
+        run: pytest -m "not engines"
