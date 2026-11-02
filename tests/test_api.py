@@ -218,3 +218,90 @@ def test_password_is_masked_in_record(client, sample_pdf: Path):
     done = wait_done(client, job["id"])
     assert done["status"] == "done", done
     client.delete(f"/api/jobs/{job['id']}")
+
+def make_form_pdf(path: Path) -> Path:
+    """造一个带 AcroForm 的 PDF 供表单填写用例使用。"""
+    from reportlab.pdfgen import canvas
+
+    c = canvas.Canvas(str(path), pagesize=(400, 300))
+    c.setFont("Helvetica", 12)
+    c.drawString(50, 260, "docpix form")
+    c.acroForm.textfield(name="fullname", x=50, y=200, width=220, height=24,
+                         fontSize=12, forceBorder=True)
+    c.acroForm.textfield(name="email", x=50, y=150, width=220, height=24,
+                         fontSize=12, forceBorder=True)
+    c.showPage()
+    c.save()
+    return path
+
+
+def test_inspect_reports_form_fields(client, workdir: Path):
+    src = make_form_pdf(workdir / "form.pdf")
+    r = client.post("/api/inspect", files=[upload(src, field="file")])
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data["kind"] == "pdf"
+    names = [f["name"] for f in data["pdf"]["form_fields"]]
+    assert names == ["fullname", "email"], names
+
+
+def test_pdf_fill_form_job(client, workdir: Path):
+    from pypdf import PdfReader
+
+    src = make_form_pdf(workdir / "form.pdf")
+    params = json.dumps({"form_values": {"fullname": "Zhang San",
+                                         "email": "a@b.c"}})
+    r = client.post("/api/jobs", data={"kind": "pdf", "op": "fill_form", "params": params},
+                    files=[upload(src)])
+    assert r.status_code == 202, r.text
+    done = wait_done(client, r.json()["id"])
+    assert done["status"] == "done", done
+
+    out = done["outputs"][0]
+    assert out["name"].endswith("_filled.pdf"), out["name"]
+    dl = client.get(out["url"])
+    assert dl.status_code == 200 and dl.content[:5] == b"%PDF-"
+
+    written = workdir / "downloaded.pdf"
+    written.write_bytes(dl.content)
+    values = {f["name"]: f["value"] for f in
+              __import__("app.engines.pdfops", fromlist=["pdfops"]).list_fields(written)}
+    assert values["fullname"] == "Zhang San"
+    assert values["email"] == "a@b.c"
+    assert len(PdfReader(str(written)).pages) == 1
+    client.delete(f"/api/jobs/{done['id']}")
+
+
+def test_pdf_fill_form_without_fields_is_rejected(client, workdir: Path):
+    src = make_form_pdf(workdir / "form.pdf")
+    r = client.post("/api/jobs", data={"kind": "pdf", "op": "fill_form", "params": "{}"},
+                    files=[upload(src)])
+    done = wait_done(client, r.json()["id"])
+    assert done["status"] == "error"
+    assert "字段" in (done.get("error") or "")
+
+
+def test_pdf_add_note_job(client, sample_pdf: Path):
+    from pypdf import PdfReader
+
+    params = json.dumps({"text": "这段需要复核", "page": 2})
+    r = client.post("/api/jobs", data={"kind": "pdf", "op": "add_note", "params": params},
+                    files=[upload(sample_pdf)])
+    assert r.status_code == 202, r.text
+    done = wait_done(client, r.json()["id"])
+    assert done["status"] == "done", done
+
+    out = done["outputs"][0]
+    assert out["name"].endswith("_noted.pdf"), out["name"]
+    dl = client.get(out["url"])
+    assert dl.status_code == 200 and dl.content[:5] == b"%PDF-"
+
+    tmp = Path(config.TMP_DIR) / "note_check.pdf"
+    tmp.parent.mkdir(parents=True, exist_ok=True)
+    tmp.write_bytes(dl.content)
+    try:
+        annots = PdfReader(str(tmp)).pages[1].get("/Annots")
+        assert annots, "第 2 页应该有批注"
+    finally:
+        tmp.unlink(missing_ok=True)
+    client.delete(f"/api/jobs/{done['id']}")

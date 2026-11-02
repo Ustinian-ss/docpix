@@ -49,6 +49,11 @@ async def inspect(file: UploadFile = File(...)) -> InspectResult:
         elif kind == "pdf":
             result.pdf = PdfInfo(**pdfops.info(tmp))
             result.preview_url = None
+            # 顺便把表单字段带出来，前端「填写表单」就不用再让用户猜字段名
+            try:
+                result.pdf.form_fields = pdfops.list_fields(tmp)
+            except Exception:
+                result.pdf.form_fields = []
         elif kind == "text":
             try:
                 text = tmp.read_text(encoding="utf-8", errors="replace")

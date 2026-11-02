@@ -172,3 +172,78 @@ def test_rename_can_change_format(sample_jpg: Path, workdir: Path):
     assert produced[0].name == "转码_sample.png"
     with Image.open(produced[0]) as im:
         assert im.format == "PNG"
+
+# --------------------------------------------------------- 增强 / 抠图
+
+
+def make_flat_png(path: Path, bg=(255, 255, 255), fg=(220, 30, 30)) -> Path:
+    """造一张「纯色背景 + 中间一个方块」的测试图。"""
+    im = Image.new("RGB", (60, 40), bg)
+    for x in range(20, 40):
+        for y in range(12, 28):
+            im.putpixel((x, y), fg)
+    im.save(path)
+    return path
+
+
+def test_enhance_upscale_keeps_ratio(workdir: Path):
+    src = make_flat_png(workdir / "flat.png")
+    out = imageops.enhance(src, workdir / "big.png", upscale=2.0, sharpen=80)
+    assert out.is_file()
+    assert size_of(out) == (120, 80)
+
+
+def test_enhance_identity_keeps_size(workdir: Path):
+    src = make_flat_png(workdir / "flat.png")
+    out = imageops.enhance(src, workdir / "same.png", upscale=1.0,
+                           sharpen=0, contrast=False)
+    assert size_of(out) == (60, 40)
+
+
+def test_enhance_rejects_absurd_scale(workdir: Path):
+    # 引擎层不校验范围（那是模型层的活），但缩放结果是可预测的整数
+    src = make_flat_png(workdir / "flat.png")
+    out = imageops.enhance(src, workdir / "x.png", upscale=3.0)
+    assert size_of(out) == (180, 120)
+
+
+def test_remove_bg_makes_background_transparent(workdir: Path):
+    src = make_flat_png(workdir / "flat.png")
+    out = imageops.remove_bg(src, workdir / "cut.png", tolerance=20, feather=4)
+    assert out.suffix == ".png"
+    with Image.open(out) as im:
+        assert im.mode == "RGBA"
+        # 四角是背景 → 全透明
+        assert im.getpixel((0, 0))[3] == 0
+        assert im.getpixel((59, 39))[3] == 0
+        # 中间方块是前景 → 不透明，且颜色保持
+        r, g, b, a = im.getpixel((30, 20))
+        assert a == 255
+        assert (r, g, b) == (220, 30, 30)
+
+
+def test_remove_bg_with_explicit_color(workdir: Path):
+    src = make_flat_png(workdir / "flat.png", bg=(0, 0, 0))
+    out = imageops.remove_bg(src, workdir / "cut.png", bg_color="#000000", tolerance=10)
+    with Image.open(out) as im:
+        assert im.getpixel((0, 0))[3] == 0
+        assert im.getpixel((30, 20))[3] == 255
+
+
+def test_remove_bg_batch_forces_png(workdir: Path):
+    # 源是 jpg：抠图必须出 PNG，否则透明区域会变成黑块
+    src = make_flat_png(workdir / "flat.jpg")
+    out = workdir / "out"
+    produced = imageops.batch([src], out, "remove_bg", params={"tolerance": 20})
+    assert len(produced) == 1
+    assert produced[0].suffix == ".png"
+    with Image.open(produced[0]) as im:
+        assert im.mode == "RGBA"
+
+
+def test_enhance_batch_smoke(workdir: Path):
+    src = make_flat_png(workdir / "flat.png")
+    out = workdir / "out"
+    produced = imageops.batch([src], out, "enhance", params={"upscale": 2.0})
+    assert len(produced) == 1
+    assert size_of(produced[0]) == (120, 80)

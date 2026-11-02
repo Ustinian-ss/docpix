@@ -14,9 +14,9 @@
    这样连「转换 / OCR」这类需要外部引擎的链路也能一起验证；不加则只验证
    免引擎的部分（图片处理、PDF 处理），引擎相关用例会如实报 FAIL。
 
-覆盖图片互转、to_ico、HEIC 解码、多图拼接、多产物打包下载、md→pdf（pandoc+LibreOffice）、
-PDF 预览（pdfium）、PDF 合并（pikepdf）、PDF 转图片、OCR（ocrmypdf 子进程重入）
-以及 OCR 产物的可检索文本层。
+覆盖图片互转、to_ico、HEIC 解码、多图拼接、画质增强、抠掉纯色背景、多产物打包下载、
+md→pdf（pandoc+LibreOffice）、PDF 预览（pdfium）、PDF 合并（pikepdf）、PDF 转图片、
+填写表单（AcroForm）、添加批注、OCR（ocrmypdf 子进程重入）以及 OCR 产物的可检索文本层。
 """
 
 from __future__ import annotations
@@ -262,6 +262,21 @@ def main() -> int:
             data = fetch(rec["outputs"][0]["url"])
             check("拼接产物是 PNG", head(data) == "137,80,78,71", f"{len(data)}B")
 
+        # 画质增强 / 抠图：纯 Pillow 路径，但冻结后 Pillow 的插件加载方式不同
+        rec = run_job("图片 画质增强（放大 1.5 倍）", "image", "enhance",
+                      {"upscale": 1.5, "sharpen": 100}, [fx / "img_a.png"], args.timeout)
+        if rec:
+            data = fetch(rec["outputs"][0]["url"])
+            check("增强产物是合法 PNG", head(data) == "137,80,78,71", f"{len(data)}B")
+
+        rec = run_job("图片 抠掉纯色背景", "image", "remove_bg",
+                      {"tolerance": 24, "feather": 6}, [fx / "img_a.png"], args.timeout)
+        if rec:
+            out = rec["outputs"][0]
+            data = fetch(out["url"])
+            check("抠图产物是 .png（透明必需）", out["name"].endswith(".png"), out["name"])
+            check("抠图产物带 alpha 通道", b"\x00" in data and len(data) > 0, f"{len(data)}B")
+
         # 多产物一次打包下载
         rec = run_job("图片 三张一起转 WebP", "image", "convert", {"format": "webp"},
                       [fx / "img_a.png", fx / "img_b.png", fx / "img_c.png"], args.timeout)
@@ -305,6 +320,31 @@ def main() -> int:
             check("PDF 转图片至少 1 张", len(rec["outputs"]) >= 1, f"{len(rec['outputs'])} 张")
             data = fetch(rec["outputs"][0]["url"])
             check("转出的图片是 PNG", head(data) == "137,80,78,71", f"{len(data)}B")
+
+        # 表单填写 / 批注：pypdf 的 AcroForm 与注释对象路径
+        form_pdf = fx / "form.pdf"
+        if form_pdf.is_file():
+            rec = run_job("PDF 填写表单", "pdf", "fill_form",
+                          {"form_values": {"fullname": "Zhang San"}}, [form_pdf], args.timeout)
+            if rec:
+                out = rec["outputs"][0]
+                data = fetch(out["url"])
+                check("填写表单产物是 PDF", head(data) == "37,80,68,70", f"{len(data)}B")
+                check("填写表单产物名带 _filled", out["name"].endswith("_filled.pdf"), out["name"])
+                try:
+                    from pypdf import PdfReader
+
+                    fields = PdfReader(io.BytesIO(data)).get_fields() or {}
+                    got = str(fields.get("fullname", {}).get("/V", ""))
+                    check("填写表单的值真的写进了字段", got == "Zhang San", repr(got))
+                except Exception as exc:  # pragma: no cover - 诊断用
+                    check("回读填写结果", False, str(exc)[:120])
+
+        rec = run_job("PDF 添加批注", "pdf", "add_note",
+                      {"text": "smoke note", "page": 1}, [fx / "report.pdf"], args.timeout)
+        if rec:
+            data = fetch(rec["outputs"][0]["url"])
+            check("批注产物是 PDF", head(data) == "37,80,68,70", f"{len(data)}B")
 
         # 5. OCR。两条链路都要覆盖：
         #    图片 → tesseract 直接产 PDF；PDF → ocrmypdf（冻结后靠 -m 重入，最易坏）

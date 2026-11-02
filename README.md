@@ -24,11 +24,12 @@ FastAPI 后端 + 零构建中文前端，全部引擎以**独立进程**方式�
 
 | 分类 | 能力 |
 | --- | --- |
-| **图片**（12 个操作） | 格式转换（JPG/PNG/WebP/AVIF/HEIC/BMP/GIF/TIFF/ICO）、缩放（fit/contain/cover/stretch）、压缩、裁剪、旋转、翻转、文字水印、图片水印、清除 EXIF/GPS/ICC、多图拼接、生成 `.ico` 图标、批量重命名（模板化，同格式时字节级复制） |
-| **PDF**（18 个操作） | 合并、拆分（每页/范围/对半/每 N 页）、取页、删页、重排、旋转、压缩、加密、解密、页码、文字水印、图片水印、转图片、图片转 PDF、抽取文本、改元数据、线性化、修复 |
+| **图片**（14 个操作） | 格式转换（JPG/PNG/WebP/AVIF/HEIC/BMP/GIF/TIFF/ICO）、缩放（fit/contain/cover/stretch）、压缩、裁剪、旋转、翻转、文字水印、图片水印、清除 EXIF/GPS/ICC、多图拼接、生成 `.ico` 图标、批量重命名（模板化，同格式时字节级复制）、画质增强（降噪/放大/自动对比度/锐化）、抠掉纯色背景（输出透明 PNG） |
+| **PDF**（20 个操作） | 合并、拆分（每页/范围/对半/每 N 页）、取页、删页、重排、旋转、压缩、加密、解密、页码、文字水印、图片水印、转图片、图片转 PDF、抽取文本、改元数据、线性化、修复、填写 AcroForm 表单、添加可删除的批注 |
 | **文档转换** | 任意「源格式 → 目标格式」，由链路规划器自动拼接 Pandoc 与 LibreOffice 的步骤 |
 | **OCR** | 扫描件 PDF → 可搜索 PDF（`ocrmypdf` + Tesseract），图片 → 文本 / PDF；中英日韩等 10 种语言；输出类型（pdf / pdfa-1/2/3 / txt）与语言列表都由后端能力表驱动 |
-| **任务系统** | 异步执行、进度轮询、取消、删除、产物下载与在线预览（PDF 首页渲染成 PNG） |
+| **任务系统** | 异步执行、进度轮询、取消、删除、产物下载（多个产物可打成一个 zip）、在线预览（PDF 首页渲染成 PNG） |
+| **界面** | 深色 / 浅色主题（可跟随系统，选择记在本地）；四个上传页都支持「选择文件夹」与拖入整个文件夹 |
 
 ### 转换链路规划器（`app/convert.py`）
 
@@ -51,7 +52,7 @@ FastAPI 后端 + 零构建中文前端，全部引擎以**独立进程**方式�
 
 ### 2.0 方式一：下载 exe（不想装 Python 就用这个）
 
-到 [Releases](../../releases) 下载 `docpix-v1.1.0-win64.zip`（约 68 MB），
+到 [Releases](../../releases) 下载 `docpix-v1.2.0-win64.zip`（约 68 MB），
 解压到任意目录（**建议避开需要管理员权限的路径**，例如放在 `D:\docpix`），
 双击 `docpix.exe` 即可，浏览器会自动打开 <http://127.0.0.1:8765>。
 压缩包内已有 `使用说明.txt`。
@@ -105,7 +106,7 @@ powershell -ExecutionPolicy Bypass -File tools\fetch_tesseract.ps1   # Tesseract
 ### 2.4 自己打包 exe
 
 ```powershell
-.\tools\build_exe.ps1            # 产出 dist\docpix\ 与 dist\docpix-v1.1.0-win64.zip
+.\tools\build_exe.ps1            # 产出 dist\docpix\ 与 dist\docpix-v1.2.0-win64.zip
 .\tools\build_exe.ps1 -SkipZip   # 只要目录，不压缩
 ```
 
@@ -184,7 +185,7 @@ docpix/
 ├─ packaging/            docpix.ico + version_info.txt（打包资源）
 ├─ var/jobs/<id>/        任务数据：meta.json + in/ + out/
 ├─ tools/                env / fetch_engines / fetch_tesseract / build_exe / make_icon
-├─ tests/                pytest（101 个用例）
+├─ tests/                pytest（117 个用例）
 │  └─ e2e/               端到端工具：make_fixtures / exe_smoke / ui_e2e（手工跑）
 ├─ docpix.spec           PyInstaller 打包配置
 ├─ CHANGELOG.md          版本更新日志
@@ -203,6 +204,21 @@ docpix 本体是 **MIT**（见 [LICENSE](LICENSE)）。为了守住这一点：
 * 其余组件（LibreOffice MPL-2.0、qpdf Apache-2.0、Tesseract Apache-2.0、
   Pillow/pypdf/pypdfium2/reportlab 等）许可详见
   [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+### 能力边界（不吹牛版）
+
+* **「画质增强」不是 AI 超分**。它就是 Pillow 的降噪 / 放大 / 自动对比度 / 锐化，
+  只让已有的边缘更干脆，不会凭空补出原图没有的细节。
+* **「抠掉纯色背景」不是智能抠图**。它按四角采样出的背景色算通道最大色差，
+  背景必须基本是一块纯色（图标、白底商品图、扫描稿）。复杂背景要真模型。
+* 为什么不上真模型：`rembg` + `onnxruntime` 会带进 scipy / scikit-image / numba /
+  llvmlite（光 llvmlite 就 41.9 MB），再加 176 MB 权重与首次联网下载，安装体积会从
+  约 150 MB 涨到 300 MB 以上，和「轻量、离线、解压即用」的定位冲突。
+* **PDF 数字签名没做**。真签名要引入 `pyhanko`（MIT，本体不大），但它还会拖上
+  aiohttp / oscrypto 一串依赖，而自签名证书在阅读器里照样提示「签名者身份未知」，
+  收益与代价不匹配。标注需求用「批注」满足：标准注释对象，收件人能删。
+* **表单填写的 `flatten` 只对 Latin 字符有效**。中文值会正常存进字段，但外观流
+  画不出来，此时靠阅读器读 `/NeedAppearances` 自行重绘（Adobe 可以）。
 
 ---
 
@@ -325,6 +341,19 @@ PDF 预览 / 合并 / 转图片，以及 OCR **两条**链路（图片走 tesser
     而且 `>` 与 `Tee-Object` 默认把日志写成 UTF-16。构建脚本里统一走一个包装函数：
     临时改 `Continue`、`Out-String` 收走输出、`Out-File -Encoding utf8` 落盘、
     只 `return $LASTEXITCODE`（否则返回值里混进输出行，`-ne 0` 永远成立）。
+16. **`PdfWriter.pages` 不是 `list`**（又一类「参数悄悄失效」）。它是个惰性虚拟序列，
+    而 `update_page_form_field_values` 内部用 `isinstance(page, list)` 判断「这次是不是
+    一次处理多页」。直接传 `writer.pages` 会掉进「当成单个 PageObject」的分支，只打一条
+    `No fields to update on this page` 警告就返回 —— 文件照常生成，字段全是空的。
+    必须传 `list(writer.pages)`。
+17. **`DirectoryReader.readEntries` 单次最多返回 100 条**：拖文件夹进浏览器时必须循环读到
+    返回空数组为止，否则大文件夹只展开前 100 个文件，而且不报错。另外
+    `webkitGetAsEntry()` 只能在 drop 事件的**同步阶段**调用，先 await 就取不到了。
+18. **中文填进 PDF 表单要开 `/NeedAppearances`**：表单自带的多半是 Helvetica，画不出
+    中日韩字形，pypdf 只能生成空白外观流。值本身存进去了，但要阅读器自己重绘才看得见。
+    所以 `fill_form` 检测到非 Latin-1 值时就置这个标志；反过来，`flatten` 对中文没有
+    效果 —— 它是把外观流画进页面，而没有外观流可画。
+
 
 ---
 

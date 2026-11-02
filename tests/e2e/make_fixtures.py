@@ -127,6 +127,26 @@ def make_heic(out: Path) -> Path | None:
     return path
 
 
+def make_form_pdf(out: Path) -> Path:
+    """带 AcroForm 的 PDF：验证「读取表单字段 / 填写表单」这条链路。"""
+    from reportlab.pdfgen import canvas
+
+    path = out / "form.pdf"
+    cv = canvas.Canvas(str(path), pagesize=(420, 300))
+    cv.setFont("Helvetica", 13)
+    cv.drawString(40, 262, "docpix form fixture")
+    cv.setFont("Helvetica", 10)
+    cv.drawString(50, 236, "fullname")
+    cv.drawString(50, 186, "email")
+    cv.acroForm.textfield(name="fullname", x=50, y=200, width=300, height=26,
+                          fontSize=12, borderStyle="inset", forceBorder=True)
+    cv.acroForm.textfield(name="email", x=50, y=150, width=300, height=26,
+                          fontSize=12, borderStyle="inset", forceBorder=True)
+    cv.showPage()
+    cv.save()
+    return path
+
+
 def build(out: Path) -> list[Path]:
     out.mkdir(parents=True, exist_ok=True)
     made: list[Path] = []
@@ -136,6 +156,7 @@ def build(out: Path) -> list[Path]:
     made.append(make_ocr_sample(out))
     made.append(make_scan_pdf(out))
     made.append(make_pdf(out))
+    made.append(make_form_pdf(out))
     made.append(make_markdown(out))
     heic = make_heic(out)
     if heic:

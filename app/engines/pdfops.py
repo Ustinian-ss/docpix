@@ -864,10 +864,189 @@ def render_preview(src: Path | str, page: int = 1, *, width: int = 900) -> bytes
         doc.close()
 
 
+# ------------------------------------------------------------------ 表单 / 批注
+
+#: AcroForm 字段类型 → 给人看的名字
+_FIELD_TYPES = {
+    "/Tx": "text",
+    "/Btn": "button",
+    "/Ch": "choice",
+    "/Sig": "signature",
+}
+
+
+def _as_text(value: object) -> str:
+    """把 pypdf 取出来的 NameObject / TextStringObject 之类转成普通字符串。"""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    text = str(value)
+    # 名字对象会带前导斜杠（/Yes、/Off），去掉更好懂
+    return text[1:] if text.startswith("/") and len(text) > 1 else text
+
+
+def list_fields(path: Path | str) -> list[dict]:
+    """列出 PDF 里的 AcroForm 表单字段。
+
+    返回每项的 ``name`` / ``type``（text|button|choice|signature|unknown）/
+    ``value`` / ``read_only``。没有表单时返回空列表。
+    """
+    src = Path(path)
+    reader = PdfReader(str(src))
+    if reader.is_encrypted:
+        raise runner.EngineError("PDF 已加密，请先解密再读取表单。")
+    try:
+        raw = reader.get_fields() or {}
+    except Exception as exc:  # pypdf 对畸形表单会抛各种异常
+        raise runner.EngineError(f"无法读取表单字段：{exc}") from exc
+
+    fields: list[dict] = []
+    for name, field in raw.items():
+        try:
+            ftype = str(field.get("/FT") or "")
+            flags = int(field.get("/Ff") or 0)
+        except Exception:
+            ftype, flags = "", 0
+        fields.append({
+            "name": str(name),
+            "type": _FIELD_TYPES.get(ftype, ftype.lstrip("/").lower() or "unknown"),
+            "value": _as_text(field.get("/V")),
+            "read_only": bool(flags & 1),
+        })
+    return fields
+
+
+def fill_form(src: Path | str, dst: Path | str, values: dict[str, str],
+              *, flatten: bool = False) -> Path:
+    """按 ``{字段名: 值}`` 填写 AcroForm 表单。
+
+    ``flatten=True`` 会把填写结果**烙进页面内容**、表单不再可编辑 ——
+    适合定稿后发出去；默认保留可编辑字段。
+
+    复选框可以用 ``true`` / ``false`` / ``Yes`` / ``Off`` 之类；具体取值要跟
+    表单本身的名字一致，前端会先读一遍字段给用户看。
+    """
+    source = Path(src)
+    target = Path(dst)
+    if not values:
+        raise runner.EngineError("没有要填写的字段。")
+
+    reader = PdfReader(str(source))
+    if reader.is_encrypted:
+        raise runner.EngineError("PDF 已加密，请先解密再填写表单。")
+
+    writer = PdfWriter(clone_from=reader)
+    if not writer.pages:
+        raise runner.EngineError("这个 PDF 没有页面。")
+
+    # 让阅读器重新生成字段外观流，否则填完可能「值存进去了但页面不显示」
+    try:
+        writer.set_need_appearances_writer()
+    except Exception:
+        pass
+
+    # 中/日/韩等非 Latin-1 字符用表单自带的 Helvetica 画不出来，pypdf 只能生成
+    # 一个空白外观流。这种情况下要求阅读器自己重新渲染（/NeedAppearances），
+    # 交给 Adobe 之类带中文字体的阅读器就没问题。
+    needs_regen = False
+    for value in values.values():
+        try:
+            str(value).encode("latin-1")
+        except UnicodeEncodeError:
+            needs_regen = True
+            break
+
+    try:
+        # 必须传 list(writer.pages)：PdfWriter.pages 是惰性虚拟序列而不是 list，
+        # pypdf 内部靠 isinstance(page, list) 判断「多页」。直接传 writer.pages
+        # 会掉进「当成单个 PageObject」的分支，打一条 "No fields to update on
+        # this page" 警告后静默什么都不做 —— 文件能写出来，字段却是空的。
+        writer.update_page_form_field_values(
+            list(writer.pages), values, auto_regenerate=needs_regen, flatten=flatten
+        )
+    except Exception as exc:
+        raise runner.EngineError(f"填写表单失败：{exc}") from exc
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with open(target, "wb") as fh:
+        writer.write(fh)
+    return target
+
+
+def add_note(src: Path | str, dst: Path | str, text: str, *,
+             page: int = 1, position: str = "top-right", font_size: int = 11,
+             color: str = "#b45309") -> Path:
+    """在指定页叠加一条**可删除的文字批注**（FreeText annotation）。
+
+    和水印的区别：批注是标准 PDF 注释对象，会出现在阅读器的「注释」面板里，
+    收件人可以直接删掉；水印则是画进页面内容的，去不掉。
+    """
+    message = (text or "").strip()
+    if not message:
+        raise runner.EngineError("批注内容不能为空。")
+
+    source = Path(src)
+    target = Path(dst)
+    reader = PdfReader(str(source))
+    if reader.is_encrypted:
+        raise runner.EngineError("PDF 已加密，请先解密再加批注。")
+
+    total = len(reader.pages)
+    if total == 0:
+        raise runner.EngineError("这个 PDF 没有页面。")
+    index = max(0, min(int(page) - 1, total - 1))
+
+    writer = PdfWriter(clone_from=reader)
+    pg = writer.pages[index]
+    box = pg.mediabox
+    width = float(box.width)
+    height = float(box.height)
+
+    # 批注框给右下角的四分之一页大小，太窄会被阅读器截断文字
+    margin = 24.0
+    rect_w = max(160.0, width * 0.34)
+    rect_h = max(64.0, height * 0.12)
+    if position.endswith("left"):
+        x0 = margin
+    elif position.endswith("right"):
+        x0 = width - margin - rect_w
+    else:
+        x0 = (width - rect_w) / 2
+    if position.startswith("bottom"):
+        y0 = margin
+    elif position.startswith("top"):
+        y0 = height - margin - rect_h
+    else:
+        y0 = (height - rect_h) / 2
+
+    from pypdf.annotations import FreeText
+
+    annotation = FreeText(
+        text=message,
+        rect=(x0, y0, x0 + rect_w, y0 + rect_h),
+        font="Helvetica",
+        font_size=f"{font_size}pt",
+        font_color=color,
+        background_color=None,
+        border_color=color,
+    )
+    try:
+        writer.add_annotation(page_number=index, annotation=annotation)
+    except Exception as exc:
+        raise runner.EngineError(f"添加批注失败：{exc}") from exc
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with open(target, "wb") as fh:
+        writer.write(fh)
+    return target
+
+
 __all__ = [
     "info", "page_count", "is_encrypted", "merge", "split", "extract_pages",
     "delete_pages", "reorder", "rotate", "encrypt", "decrypt", "compress",
     "linearize", "repair", "add_page_numbers", "add_watermark",
     "add_image_watermark", "to_images", "images_to_pdf", "extract_text",
     "set_metadata", "render_preview", "parse_ranges", "cjk_font",
+    "list_fields", "fill_form", "add_note",
 ]

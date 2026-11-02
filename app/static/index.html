@@ -3,9 +3,22 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light">
+<meta name="color-scheme" content="light dark">
 <title>docpix · 本地文档与图片处理</title>
 <link rel="stylesheet" href="/static/css/style.css">
+<script>
+  // 在首屏渲染前就定好主题，避免暗色用户看到一闪而过的白屏。
+  // 没存过偏好就跟随系统，存过就用存的。
+  (function () {
+    try {
+      var saved = localStorage.getItem('docpix-theme');
+      var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      var theme = (saved === 'light' || saved === 'dark')
+        ? saved : (prefersDark ? 'dark' : 'light');
+      document.documentElement.setAttribute('data-theme', theme);
+    } catch (e) { /* 隐私模式下 localStorage 可能不可用，退回浅色 */ }
+  })();
+</script>
 </head>
 <body>
 
@@ -25,6 +38,8 @@
     <button type="button" class="tab" data-tab="system">系统</button>
   </nav>
   <div class="topbar-right">
+    <button type="button" class="btn ghost small" id="theme-btn"
+            title="切换深色 / 浅色主题" aria-label="切换主题">🌙 深色</button>
     <button type="button" class="btn ghost small" id="selfcheck-btn">系统自检</button>
   </div>
 </header>
@@ -41,13 +56,18 @@
       <p class="panel-desc">拖拽或点击选择图片，可多选。文件按上传顺序处理。</p>
       <div class="dropzone" id="dz-image" tabindex="0" role="button" aria-label="选择图片文件">
         <div class="dz-icon" aria-hidden="true">🖼</div>
-        <div class="dz-main">拖拽图片到此处，或点击选择</div>
+        <div class="dz-main">拖拽图片或整个文件夹到此处，或点击选择</div>
         <div class="dz-sub" id="dz-image-sub">支持 JPG / PNG / WebP / AVIF / HEIC / BMP / GIF / TIFF / ICO</div>
         <input type="file" id="input-image" multiple accept="image/*" hidden>
       </div>
+      <input type="file" id="dirinput-image" webkitdirectory multiple hidden>
       <div class="filelist-head">
         <span class="muted small" id="summary-image">尚未选择文件</span>
-        <button type="button" class="btn ghost small" id="clear-image">清空</button>
+        <span class="head-actions">
+          <button type="button" class="btn ghost small" id="dir-image"
+                  title="选择整个文件夹（含所有子文件夹）">选择文件夹</button>
+          <button type="button" class="btn ghost small" id="clear-image">清空</button>
+        </span>
       </div>
       <ul class="filelist" id="list-image"></ul>
     </div>
@@ -73,13 +93,18 @@
       <p class="panel-desc">拖拽或点击选择 PDF，可多选。合并时文件顺序即合并顺序，可用上下箭头调整。</p>
       <div class="dropzone" id="dz-pdf" tabindex="0" role="button" aria-label="选择 PDF 文件">
         <div class="dz-icon" aria-hidden="true">📄</div>
-        <div class="dz-main">拖拽 PDF 到此处，或点击选择</div>
+        <div class="dz-main">拖拽 PDF 或文件夹到此处，或点击选择</div>
         <div class="dz-sub">仅支持 .pdf；单文件最大 2 GB</div>
         <input type="file" id="input-pdf" multiple accept=".pdf,application/pdf" hidden>
       </div>
+      <input type="file" id="dirinput-pdf" webkitdirectory multiple hidden>
       <div class="filelist-head">
         <span class="muted small" id="summary-pdf">尚未选择文件</span>
-        <button type="button" class="btn ghost small" id="clear-pdf">清空</button>
+        <span class="head-actions">
+          <button type="button" class="btn ghost small" id="dir-pdf"
+                  title="选择整个文件夹（只导入 .pdf）">选择文件夹</button>
+          <button type="button" class="btn ghost small" id="clear-pdf">清空</button>
+        </span>
       </div>
       <ul class="filelist" id="list-pdf"></ul>
     </div>
@@ -92,6 +117,10 @@
         <p class="op-hint" id="hint-pdf"></p>
       </div>
       <div class="params" id="form-pdf"></div>
+      <div class="op-extra" id="pdf-extra" hidden>
+        <button type="button" class="btn ghost small" id="load-form-fields">读取已选 PDF 的表单字段</button>
+        <span class="muted small" id="form-fields-hint">先选一个带表单的 PDF，再把字段名填进上面的输入框。</span>
+      </div>
       <div class="actions">
         <button type="button" class="btn primary" id="submit-pdf">提交任务</button>
       </div>
@@ -105,13 +134,18 @@
       <p class="panel-desc">Office 文档、PDF、Markdown / HTML / EPUB 等格式互转。可多选，目标格式按第一个文件的扩展名过滤。</p>
       <div class="dropzone" id="dz-convert" tabindex="0" role="button" aria-label="选择待转换文件">
         <div class="dz-icon" aria-hidden="true">🔁</div>
-        <div class="dz-main">拖拽文件到此处，或点击选择</div>
+        <div class="dz-main">拖拽文件或整个文件夹到此处，或点击选择</div>
         <div class="dz-sub" id="dz-convert-sub">支持 Word / Excel / PPT / ODF / PDF / Markdown / HTML / EPUB 等</div>
         <input type="file" id="input-convert" multiple hidden>
       </div>
+      <input type="file" id="dirinput-convert" webkitdirectory multiple hidden>
       <div class="filelist-head">
         <span class="muted small" id="summary-convert">尚未选择文件</span>
-        <button type="button" class="btn ghost small" id="clear-convert">清空</button>
+        <span class="head-actions">
+          <button type="button" class="btn ghost small" id="dir-convert"
+                  title="选择整个文件夹（含所有子文件夹）">选择文件夹</button>
+          <button type="button" class="btn ghost small" id="clear-convert">清空</button>
+        </span>
       </div>
       <ul class="filelist" id="list-convert"></ul>
     </div>
@@ -140,13 +174,18 @@
       <p class="panel-desc">上传 PDF 或图片，输出可搜索 PDF（含文本层）或纯文本。依赖 Tesseract 引擎与语言包。</p>
       <div class="dropzone" id="dz-ocr" tabindex="0" role="button" aria-label="选择 PDF 或图片">
         <div class="dz-icon" aria-hidden="true">🔍</div>
-        <div class="dz-main">拖拽 PDF / 图片到此处，或点击选择</div>
+        <div class="dz-main">拖拽 PDF / 图片或文件夹到此处，或点击选择</div>
         <div class="dz-sub">支持 .pdf 与常见图片格式</div>
         <input type="file" id="input-ocr" multiple hidden>
       </div>
+      <input type="file" id="dirinput-ocr" webkitdirectory multiple hidden>
       <div class="filelist-head">
         <span class="muted small" id="summary-ocr">尚未选择文件</span>
-        <button type="button" class="btn ghost small" id="clear-ocr">清空</button>
+        <span class="head-actions">
+          <button type="button" class="btn ghost small" id="dir-ocr"
+                  title="选择整个文件夹（含所有子文件夹）">选择文件夹</button>
+          <button type="button" class="btn ghost small" id="clear-ocr">清空</button>
+        </span>
       </div>
       <ul class="filelist" id="list-ocr"></ul>
     </div>

@@ -400,12 +400,12 @@ def capability_summary() -> dict:
             "merge", "split", "extract_pages", "delete_pages", "reorder", "rotate",
             "compress", "encrypt", "decrypt", "page_numbers", "watermark_text",
             "watermark_image", "pdf_to_images", "images_to_pdf", "extract_text",
-            "metadata", "linearize", "repair",
+            "metadata", "linearize", "repair", "fill_form", "add_note",
         ],
         "image_ops": [
             "convert", "resize", "compress", "crop", "rotate", "flip",
             "watermark_text", "watermark_image", "strip", "combine", "to_ico",
-            "rename",
+            "rename", "enhance", "remove_bg",
         ],
         "ocr_output_types": ["pdf", "pdfa", "pdfa-1", "pdfa-2", "pdfa-3", "txt"],
     }

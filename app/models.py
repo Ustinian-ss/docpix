@@ -106,6 +106,22 @@ class TaskParams(BaseModel):
     #: 序号补零位数（0 = 不补零）
     rename_pad: int = 0
 
+    # ---- 图片增强 / 抠图 ----
+    #: 放大倍数（1.0 = 不放大）。注意不要叫 scale：那个名字已经被水印占用了
+    upscale: float = 1.0
+    #: 锐化强度，0 = 不锐化
+    sharpen: int = 120
+    #: 是否自动拉满对比度
+    contrast: bool = True
+    #: 降噪强度，0 = 不降噪
+    denoise: int = 0
+    #: 抠图时与背景色的最大色差（0–255）
+    tolerance: int = 18
+    #: 抠图边缘羽化宽度（像素），避免锯齿
+    feather: int = 8
+    #: 抠图指定的背景色；留空则按四角自动采样
+    bg_color: str = ""
+
     # ---- PDF ----
     pages: str | None = None
     order: str | None = None
@@ -125,6 +141,14 @@ class TaskParams(BaseModel):
     author: str | None = None
     subject: str | None = None
     keywords: str | None = None
+
+    # ---- PDF 表单 / 批注 ----
+    #: AcroForm 填写值：{字段名: 值}
+    form_values: dict[str, str] = Field(default_factory=dict)
+    #: 填完是否把值烙进页面（表单不再可编辑）
+    flatten: bool = False
+    #: 批注落在第几页（从 1 开始）
+    page: int = 1
 
     # ---- 转换 / OCR ----
     target: str | None = None
@@ -177,6 +201,41 @@ class TaskParams(BaseModel):
     def _rename_start(cls, v: int) -> int:
         if int(v) < 0:
             raise ValueError("序号起点不能为负数")
+        return int(v)
+
+    @field_validator("upscale")
+    @classmethod
+    def _upscale(cls, v: float) -> float:
+        if not 1.0 <= float(v) <= 8.0:
+            raise ValueError("放大倍数必须在 1.0–8.0 之间")
+        return float(v)
+
+    @field_validator("sharpen")
+    @classmethod
+    def _sharpen(cls, v: int) -> int:
+        if not 0 <= int(v) <= 300:
+            raise ValueError("锐化强度必须在 0–300 之间")
+        return int(v)
+
+    @field_validator("denoise")
+    @classmethod
+    def _denoise(cls, v: int) -> int:
+        if not 0 <= int(v) <= 3:
+            raise ValueError("降噪强度必须在 0–3 之间")
+        return int(v)
+
+    @field_validator("tolerance")
+    @classmethod
+    def _tolerance(cls, v: int) -> int:
+        if not 0 <= int(v) <= 255:
+            raise ValueError("色差容差必须在 0–255 之间")
+        return int(v)
+
+    @field_validator("feather")
+    @classmethod
+    def _feather(cls, v: int) -> int:
+        if not 1 <= int(v) <= 64:
+            raise ValueError("羽化宽度必须在 1–64 之间")
         return int(v)
 
     @field_validator("margin", "gap", "font_size", "start_at")
@@ -273,6 +332,8 @@ class PdfInfo(BaseModel):
     metadata: dict[str, str] = Field(default_factory=dict)
     page_size_pt: list[float] | None = None
     page_size_mm: list[float] | None = None
+    #: AcroForm 表单字段（没有表单时为空列表）
+    form_fields: list[dict] = Field(default_factory=list)
     error: str | None = None
 
 

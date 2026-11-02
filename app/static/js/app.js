@@ -59,6 +59,8 @@ const OP_LABELS = {
   combine: '拼接',
   to_ico: '生成图标',
   rename: '批量重命名',
+  enhance: '画质增强',
+  remove_bg: '抠掉纯色背景',
   merge: '合并',
   split: '拆分',
   extract_pages: '提取页面',
@@ -66,6 +68,8 @@ const OP_LABELS = {
   reorder: '重排页面',
   encrypt: '加密',
   decrypt: '解密',
+  fill_form: '填写表单',
+  add_note: '添加批注',
   page_numbers: '添加页码',
   pdf_to_images: 'PDF 转图片',
   images_to_pdf: '图片转 PDF',
@@ -368,6 +372,27 @@ const IMAGE_OPS = {
       F.num('rename_pad', '序号补零位数', { min: 0, max: 12, value: 3 }),
     ],
   },
+  enhance: {
+    hint:
+      '降噪 → 放大 → 自动对比度 → 锐化，全部本地计算、不联网。' +
+      '这不是 AI 超分：它只会把已有的边缘拉得更干脆，不会凭空补出原图没有的细节。',
+    fields: [
+      F.num('upscale', '放大倍数', { min: 1, max: 8, step: 0.5, value: 1 }),
+      F.num('sharpen', '锐化强度 (0–300)', { min: 0, max: 300, step: 10, value: 120 }),
+      F.num('denoise', '降噪强度 (0–3)', { min: 0, max: 3, value: 0 }),
+      F.check('contrast', '自动拉满对比度', { value: true }),
+    ],
+  },
+  remove_bg: {
+    hint:
+      '把纯色背景抠成透明，产物固定为 PNG（JPEG 没有透明通道）。' +
+      '适合图标、白底商品图、扫描稿；背景复杂时它不是抠图模型的替代品。',
+    fields: [
+      F.num('tolerance', '色差容差 (0–255)', { min: 0, max: 255, value: 18 }),
+      F.num('feather', '边缘羽化 (px)', { min: 1, max: 64, value: 8 }),
+      F.text('bg_color', '背景色', { placeholder: '留空 = 四角自动采样，例如 #FFFFFF' }),
+    ],
+  },
 };
 
 /** PDF 操作定义（与后端 kind=pdf 的 op/params 严格对应）。 */
@@ -439,7 +464,7 @@ const PDF_OPS = {
     ],
   },
   watermark_text: {
-    hint: '在 PDF 页面上叠加文字水印。',
+    hint: '在 PDF 页面上叠加文字水印（画进页面内容，发出去也去不掉）。',
     fields: [
       F.text('text', '水印文字', { required: true, placeholder: '例如：机密' }),
       F.pos('position', '位置', { value: 'center' }),
@@ -447,6 +472,30 @@ const PDF_OPS = {
       F.num('opacity', '不透明度 (0-1)', { min: 0, max: 1, step: 0.05, value: 0.25 }),
       F.text('color', '颜色', { value: '#888888', placeholder: '#RRGGBB' }),
       F.num('angle', '旋转角度 (度)', { value: 45 }),
+    ],
+  },
+  fill_form: {
+    hint: '填写 PDF 里已有的 AcroForm 表单。点下面「读取表单字段」可列出字段名，然后每行写「字段名=值」。',
+    fields: [
+      {
+        name: 'form_values_text',
+        label: '字段值（每行一个「字段名=值」）',
+        type: 'textarea',
+        rows: 6,
+        placeholder: '姓名=张三\n邮箱=docpix@example.com',
+      },
+      F.check('flatten', '把结果烙进页面（中文无效，仅对英文等 Latin 字符有效）'),
+    ],
+  },
+  add_note: {
+    hint: '给页面加一条可删除的批注（标准注释对象，收件人能在「注释」面板里删掉）。'
+      + '若要不可删除的文字，请用「文字水印」。',
+    fields: [
+      F.text('text', '批注内容', { required: true, placeholder: '例如：这段需要复核' }),
+      F.num('page', '第几页', { min: 1, value: 1 }),
+      F.pos('position', '位置', { value: 'top-right' }),
+      F.num('font_size', '字号', { min: 1, value: 11 }),
+      F.text('color', '颜色', { value: '#b45309', placeholder: '#RRGGBB' }),
     ],
   },
   watermark_image: {
@@ -729,6 +778,10 @@ function renderOpSection(key) {
   }
   renderParamsForm(formEl, def.fields, values);
   bindFormConditions(formEl, def.fields);
+
+  // 「读取表单字段」按钮只在 PDF 页 + 填写表单 时露出来
+  const extra = document.getElementById('pdf-extra');
+  if (extra) extra.hidden = !(key === 'pdf' && tool.op === 'fill_form');
 }
 
 /** 填充操作下拉框。 */
@@ -962,13 +1015,84 @@ function wireDropzone(key) {
     zone.classList.add('over');
   });
   zone.addEventListener('dragleave', () => zone.classList.remove('over'));
-  zone.addEventListener('drop', (event) => {
+  zone.addEventListener('drop', async (event) => {
     event.preventDefault();
     zone.classList.remove('over');
-    if (event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files.length) {
-      addFiles(key, event.dataTransfer.files);
-    }
+    if (!event.dataTransfer) return;
+    // 注意：webkitGetAsEntry() 必须在 drop 事件的同步阶段调用，一旦 await
+    // 过别的异步操作，items 就失效了 —— filesFromDataTransfer 内部第一步
+    // 就是同步把 entries 抓出来。
+    const files = await filesFromDataTransfer(event.dataTransfer);
+    if (files.length) addFiles(key, files);
   });
+
+  wireDirPicker(key);
+}
+
+/** 「选择文件夹」按钮：走 webkitdirectory 的隐藏 input。 */
+function wireDirPicker(key) {
+  const btn = document.getElementById(`dir-${key}`);
+  const input = document.getElementById(`dirinput-${key}`);
+  if (!btn || !input) return;
+  btn.addEventListener('click', () => input.click());
+  input.addEventListener('change', () => {
+    // 目录选择器会把所有子文件夹里的文件平铺出来，文件名后面可能带相对路径，
+    // 这里只保留真正的 File 对象，扩展名过滤交给 addFiles 统一处理。
+    const files = Array.from(input.files || []);
+    input.value = '';
+    if (!files.length) {
+      toast('这个文件夹里没有文件。', 'warn');
+      return;
+    }
+    addFiles(key, files);
+  });
+}
+
+/**
+ * 把一次拖放展开成文件数组，**支持整个文件夹**（递归进子目录）。
+ *
+ * 浏览器差异：
+ * * 支持 `webkitGetAsEntry` 时（Chrome / Edge）按 entry 树递归展开；
+ * * 否则退回 `dataTransfer.files`（只能拿到文件，拿不到文件夹）。
+ *
+ * 还有一个坑：`DirectoryReader.readEntries` 单次最多返回 100 条，
+ * 必须反复读到返回空数组为止，否则大文件夹会「少了一半」。
+ */
+async function filesFromDataTransfer(dataTransfer) {
+  const items = dataTransfer.items ? Array.from(dataTransfer.items) : [];
+  const entries = [];
+  for (const item of items) {
+    if (item.kind !== 'file' || typeof item.webkitGetAsEntry !== 'function') continue;
+    try {
+      const entry = item.webkitGetAsEntry();
+      if (entry) entries.push(entry);
+    } catch (e) { /* 某些浏览器会抛，忽略并走下面的回退 */ }
+  }
+  if (!entries.length) return Array.from(dataTransfer.files || []);
+
+  const out = [];
+  const readEntries = (reader) => new Promise((resolve, reject) => {
+    reader.readEntries(resolve, reject);
+  });
+
+  async function walk(entry) {
+    if (!entry) return;
+    if (entry.isFile) {
+      const file = await new Promise((resolve) => entry.file(resolve, () => resolve(null)));
+      if (file) out.push(file);
+      return;
+    }
+    if (!entry.isDirectory) return;
+    const reader = entry.createReader();
+    for (;;) {
+      const batch = await readEntries(reader);
+      if (!batch || !batch.length) break;
+      for (const child of batch) await walk(child);
+    }
+  }
+
+  for (const entry of entries) await walk(entry);
+  return out;
 }
 
 /** 设置某个 input 的 accept 属性。 */
@@ -1076,6 +1200,18 @@ async function submitTool(key) {
   const formEl = document.getElementById(`form-${key}`);
   const params = formEl ? readFormValues(formEl, def.fields) : {};
 
+  // 「每行 字段名=值」的文本转成后端要的 {字段名: 值} 对象
+  if (key === 'pdf' && tool.op === 'fill_form') {
+    const parsed = parseFormValueLines(params.form_values_text);
+    delete params.form_values_text;
+    if (!Object.keys(parsed).length) {
+      toast('请至少填写一个「字段名=值」。可先点「读取已选 PDF 的表单字段」看看有哪些字段。',
+        'error', 9000);
+      return;
+    }
+    params.form_values = parsed;
+  }
+
   for (const field of def.fields) {
     if (!field.required) continue;
     if (params[field.name] === undefined || params[field.name] === '') {
@@ -1092,6 +1228,67 @@ async function submitTool(key) {
     tool.files.map((item) => item.file),
     { clearTool: key },
   );
+}
+
+/** 解析「字段名=值」多行文本，忽略空行和以 # 开头的注释行。 */
+function parseFormValueLines(text) {
+  const out = {};
+  for (const rawLine of String(text || '').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const pos = line.indexOf('=');
+    if (pos <= 0) continue;              // 没有 '='，或者 '=' 在最前面，跳过
+    const name = line.slice(0, pos).trim();
+    if (name) out[name] = line.slice(pos + 1).trim();
+  }
+  return out;
+}
+
+/** 读取第一个已选 PDF 的表单字段，生成「字段名=」模板填进输入框。 */
+async function loadFormFields() {
+  const tool = state.pdf;
+  const first = tool.files[0];
+  if (!first) {
+    toast('请先选择一个带表单的 PDF。', 'error');
+    return;
+  }
+
+  const btn = $('#load-form-fields');
+  const hint = $('#form-fields-hint');
+  setBusy(btn, true, '读取中…');
+  try {
+    const form = new FormData();
+    form.append('file', first.file, first.file.name);
+    const data = await api('/api/inspect', { method: 'POST', body: form });
+    const fields = (data && data.pdf && data.pdf.form_fields) || [];
+
+    if (!fields.length) {
+      toast('这个 PDF 里没有可填的 AcroForm 表单字段（可能是扫描件或纯文本 PDF）。', 'warn', 9000);
+      if (hint) hint.textContent = '未检测到表单字段。';
+      return;
+    }
+
+    const textarea = $('#fld-form_values_text');
+    if (textarea) {
+      // 保留用户已经手填的值，只补字段名
+      const existed = parseFormValueLines(textarea.value);
+      textarea.value = fields.map((f) => {
+        const name = f.name || '';
+        const value = existed[name] !== undefined ? existed[name] : (f.value || '');
+        return `${name}=${value}`;
+      }).join('\n');
+    }
+    if (hint) {
+      hint.textContent = `检测到 ${fields.length} 个字段：`
+        + fields.map((f) => `${f.name}(${f.type})`).join('、');
+    }
+    toast(`读取到 ${fields.length} 个表单字段，已填入上面的输入框。`, 'ok');
+  } catch (err) {
+    // api() 已经把中文错误弹出来了，这里不重复打扰
+    if (!(err instanceof ApiError)) toast(`读取表单字段失败：${err.message || err}`, 'error', 9000);
+  } finally {
+    setBusy(btn, false);
+  }
 }
 
 /* --------------------------------------------------------- 转换页 */
@@ -1819,6 +2016,11 @@ function initToolPage(key) {
   const submit = document.getElementById(`submit-${key}`);
   if (submit) submit.addEventListener('click', () => submitTool(key));
 
+  if (key === 'pdf') {
+    const loadBtn = $('#load-form-fields');
+    if (loadBtn) loadBtn.addEventListener('click', loadFormFields);
+  }
+
   setOp(key, state[key].op, true);
   renderFileList(key);
 }
@@ -1859,6 +2061,48 @@ function initJobsPage() {
   renderJobs();
 }
 
+/* --------------------------------------------------------------- 主题切换 */
+
+const THEME_KEY = 'docpix-theme';
+
+/** 当前实际生效的主题（<html data-theme> 已在首屏脚本里定好）。 */
+function currentTheme() {
+  return document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+}
+
+/** 按钮显示的是「点一下会切到哪」，而不是当前状态。 */
+function syncThemeButton() {
+  const btn = $('#theme-btn');
+  if (!btn) return;
+  const dark = currentTheme() === 'dark';
+  btn.textContent = dark ? '☀️ 浅色' : '🌙 深色';
+  btn.title = dark ? '切换到浅色主题' : '切换到深色主题';
+  btn.setAttribute('aria-pressed', dark ? 'true' : 'false');
+}
+
+function applyTheme(theme) {
+  document.documentElement.setAttribute('data-theme', theme === 'dark' ? 'dark' : 'light');
+  syncThemeButton();
+}
+
+/** 切换并记住选择。 */
+function toggleTheme() {
+  const next = currentTheme() === 'dark' ? 'light' : 'dark';
+  applyTheme(next);
+  try {
+    localStorage.setItem(THEME_KEY, next);
+  } catch (e) { /* 隐私模式下写不进去，本次会话内仍然生效 */ }
+}
+
+function readSavedTheme() {
+  try {
+    const saved = localStorage.getItem(THEME_KEY);
+    return (saved === 'light' || saved === 'dark') ? saved : null;
+  } catch (e) {
+    return null;
+  }
+}
+
 /** 全局事件绑定。 */
 function bindGlobal() {
   document.querySelectorAll('.tab').forEach((tab) => {
@@ -1867,6 +2111,18 @@ function bindGlobal() {
 
   const selfcheck = $('#selfcheck-btn');
   if (selfcheck) selfcheck.addEventListener('click', selfCheck);
+
+  const themeBtn = $('#theme-btn');
+  if (themeBtn) themeBtn.addEventListener('click', toggleTheme);
+  syncThemeButton();
+
+  // 用户没手动选过主题时，跟着系统的深色/浅色变化走
+  const mq = window.matchMedia('(prefers-color-scheme: dark)');
+  const onSchemeChange = (event) => {
+    if (!readSavedTheme()) applyTheme(event.matches ? 'dark' : 'light');
+  };
+  if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onSchemeChange);
+  else if (typeof mq.addListener === 'function') mq.addListener(onSchemeChange);
 
   // 模态框：点击遮罩关闭、Esc 关闭
   const root = $('#modal-root');

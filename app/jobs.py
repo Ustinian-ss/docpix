@@ -120,6 +120,13 @@ _IMAGE_PARAM_KEYS = {
     "rename_pattern",   # 批量重命名的模板
     "rename_start",     # 序号起点
     "rename_pad",       # 序号补零位数
+    "upscale",          # 图片增强：放大倍数（不叫 scale，那个归水印）
+    "sharpen",          # 图片增强：锐化强度
+    "contrast",         # 图片增强：自动对比度
+    "denoise",          # 图片增强：降噪强度
+    "tolerance",        # 抠图：背景色差容差
+    "feather",          # 抠图：边缘羽化
+    "bg_color",         # 抠图：手动指定背景色
 }
 
 
@@ -276,6 +283,38 @@ def _pdf_handler(ctx: JobContext) -> None:
             color=imageops.parse_color(p("color", "#e11d48"), (230, 29, 72)),
             pages=p("pages"),
         )
+        return
+
+    if op == "fill_form":
+        raw_values = params.get("form_values") or {}
+        if not isinstance(raw_values, dict):
+            raise runner.EngineError("form_values 必须是「字段名 → 值」的对象。")
+        values = {str(k): str(v) for k, v in raw_values.items() if str(k).strip()}
+        if not values:
+            raise runner.EngineError("没有要填写的字段，请先「读取表单字段」再填。")
+        for i, src in enumerate(ins):
+            ctx.checkpoint()
+            pdfops.fill_form(
+                src, storage.unique_path(out, f"{src.stem}_filled.pdf"), values,
+                flatten=bool(p("flatten", False)),
+            )
+            ctx.progress((i + 1) / len(ins), f"已填写 {src.name}")
+        return
+
+    if op == "add_note":
+        note = str(p("text", "")).strip()
+        if not note:
+            raise runner.EngineError("批注内容不能为空。")
+        for i, src in enumerate(ins):
+            ctx.checkpoint()
+            pdfops.add_note(
+                src, storage.unique_path(out, f"{src.stem}_noted.pdf"), note,
+                page=int(p("page", 1) or 1),
+                position=str(p("position", "top-right")),
+                font_size=int(p("font_size", 11) or 11),
+                color=str(p("color", "#b45309")),
+            )
+            ctx.progress((i + 1) / len(ins), f"已批注 {src.name}")
         return
 
     if op == "watermark_image":

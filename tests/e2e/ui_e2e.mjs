@@ -103,6 +103,42 @@ for (const tab of ['image', 'pdf', 'convert', 'ocr', 'jobs', 'system']) {
   check(`切到「${tab}」页可见`, !!visible);
 }
 
+/* --------------------------------------------------- 深色模式 / 文件夹选择 */
+const themeBefore = await ev(`document.documentElement.getAttribute('data-theme')`);
+const bgBefore = await ev(`getComputedStyle(document.body).backgroundColor`);
+await ev(`document.getElementById('theme-btn').click()`);
+await sleep(250);
+const themeAfter = await ev(`document.documentElement.getAttribute('data-theme')`);
+const bgAfter = await ev(`getComputedStyle(document.body).backgroundColor`);
+const themeSaved = await ev(`localStorage.getItem('docpix-theme')`);
+const themeLabel = await ev(`document.getElementById('theme-btn').textContent`);
+check('深浅主题能互相切换且按钮文案跟着变',
+  themeAfter !== themeBefore && bgAfter !== bgBefore && /浅色|深色/.test(themeLabel || ''),
+  `${themeBefore}→${themeAfter} bg ${bgBefore}→${bgAfter} label=${(themeLabel || '').trim()}`);
+check('主题选择写入 localStorage', themeSaved === themeAfter, String(themeSaved));
+
+// 暗色下背景必须真的变暗，而不是「变量改了但颜色没跟着走」
+if (themeAfter === 'dark') {
+  const rgb = (bgAfter.match(/\d+/g) || []).slice(0, 3).map(Number);
+  const lum = rgb.length === 3 ? (rgb[0] + rgb[1] + rgb[2]) / 3 : 255;
+  check('深色主题背景确实是暗色', lum < 80, `${bgAfter} 亮度=${lum}`);
+} else {
+  const rgb = (bgAfter.match(/\d+/g) || []).slice(0, 3).map(Number);
+  const lum = rgb.length === 3 ? (rgb[0] + rgb[1] + rgb[2]) / 3 : 0;
+  check('浅色主题背景确实是亮色', lum > 180, `${bgAfter} 亮度=${lum}`);
+}
+
+// 切回浅色，避免影响后面截图以外的断言
+await ev(`document.getElementById('theme-btn').click()`);
+await sleep(200);
+
+const dirInputs = await ev(`[...document.querySelectorAll('input[webkitdirectory]')].length`);
+check('四个上传页都挂了文件夹选择器', dirInputs === 4, String(dirInputs));
+const dirBtns = await ev(`[...document.querySelectorAll('[id^="dir-"]')].map(b => b.id)`);
+check('四个「选择文件夹」按钮都在',
+  ['dir-image', 'dir-pdf', 'dir-convert', 'dir-ocr'].every((id) => dirBtns.includes(id)),
+  JSON.stringify(dirBtns));
+
 /* ---------------------------------------------------- 系统页：4 引擎可用 */
 await ev(`document.querySelector('#tabs .tab[data-tab="system"]').click()`);
 await sleep(600);
@@ -119,6 +155,11 @@ const ocrPanel = await ev(`document.getElementById('system-ocr-panel').textConte
 check('系统页 OCR 面板显示 chi_sim 已安装', /chi_sim/.test(ocrPanel) && /已安装/.test(ocrPanel));
 
 /* ------------------------------------------------------------------ 工具 */
+/** 任务 id 的短形式（卡片上显示的就是这个）。 */
+const shortId = (id) => {
+  const parts = String(id || '').split('-');
+  return parts.length >= 3 ? parts.slice(-2).join('-') : String(id || '').slice(0, 8);
+};
 async function setFiles(selector, files) {
   const { root } = await send('DOM.getDocument', {});
   const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector });
@@ -168,7 +209,16 @@ async function submitAndWait(name, selector, before, timeoutMs = 240000) {
     await sleep(500);
   }
   check(`${name} · UI 任务卡显示「完成」`, /完成/.test(uiText || ''), (uiText || '').slice(0, 50));
-  check(`${name} · UI 无错误提示`, !/失败|错误/.test(uiText || ''), (uiText || '').slice(0, 60));
+
+  // 只看**当前这张卡**。以前这里扫的是整个任务列表，库里只要有一条历史失败
+  // 任务（比如别的测试故意造出来的），后面每个用例都会误报。
+  const cardText = await ev(`(() => {
+    const card = [...document.querySelectorAll('#jobs-list .job')].find((r) =>
+      (r.querySelector('.job-id')?.textContent || '').includes(${JSON.stringify(shortId(rec.id))}));
+    return card ? card.textContent : '';
+  })()`);
+  check(`${name} · UI 无错误提示`, !!cardText && !/失败|错误/.test(cardText),
+    (cardText || '(找不到这张卡片)').slice(0, 60));
   return rec;
 }
 async function getIdSet() {
@@ -209,10 +259,6 @@ if (rec && rec.status === 'done') {
     JSON.stringify(dls.map((d) => d.head.join())));
   let chips = -1;
   // 只看当前任务那张卡片：任务列表会累积历史任务，全页统计会随历史变多而误报
-  const shortId = (id) => {
-    const parts = String(id || '').split('-');
-    return parts.length >= 3 ? parts.slice(-2).join('-') : String(id || '').slice(0, 8);
-  };
   for (let k = 0; k < 20; k += 1) {
     chips = await ev(`(() => {
       const card = [...document.querySelectorAll('#jobs-list .job')].find((r) =>
@@ -300,6 +346,9 @@ await sleep(300);
 await setSelect('#op-image', 'rename');
 const renameOpts = await ev(`[...document.querySelectorAll('#op-image option')].map(o => o.value)`);
 check('图片操作下拉里有 rename', renameOpts.includes('rename'), JSON.stringify(renameOpts));
+check('图片操作下拉里有 enhance / remove_bg',
+  renameOpts.includes('enhance') && renameOpts.includes('remove_bg'),
+  JSON.stringify(renameOpts.filter((o) => ['enhance', 'remove_bg'].includes(o))));
 const renameFieldIds = await ev(`['rename_pattern','rename_start','rename_pad']
   .map((n) => document.getElementById('fld-' + n) !== null)`);
 check('rename 表单有 模板/起点/补零 三个字段', renameFieldIds.every(Boolean),
@@ -346,6 +395,46 @@ if (rec && rec.status === 'done') {
   const pvBuf = new Uint8Array(await pv.arrayBuffer());
   check('PDF 预览接口返回 PNG', pv.status === 200 && Array.from(pvBuf.slice(0, 4)).join() === '137,80,78,71',
     `${pv.status} ${pvBuf.length}B`);
+}
+
+/* --------------------------------------------- 3b) PDF 填写表单（新链路） */
+await ev(`document.querySelector('#tabs .tab[data-tab="pdf"]').click()`);
+await sleep(300);
+before = await getIdSet();
+await setFiles('#input-pdf', [`${IN}/form.pdf`]);
+await setSelect('#op-pdf', 'fill_form');
+await sleep(300);
+
+const extraVisible = await ev(`!document.getElementById('pdf-extra').hidden`);
+check('选到「填写表单」时出现「读取表单字段」按钮', extraVisible === true, String(extraVisible));
+
+await ev(`document.getElementById('load-form-fields').click()`);
+await sleep(1200);
+const filledTemplate = await ev(`document.getElementById('fld-form_values_text').value`);
+check('读取字段后输入框里出现「字段名=」模板',
+  /fullname=/.test(filledTemplate || '') && /email=/.test(filledTemplate || ''),
+  JSON.stringify(filledTemplate));
+const fieldsHint = await ev(`document.getElementById('form-fields-hint').textContent`);
+check('字段提示里列出 type', /text/.test(fieldsHint || ''), (fieldsHint || '').slice(0, 80));
+
+// 真的把值填进去（前端读的是 textarea.value，不需要额外事件）
+await ev(`(() => {
+  const t = document.getElementById('fld-form_values_text');
+  t.value = 'fullname=Zhang San\\nemail=docpix@example.com';
+  t.dispatchEvent(new Event('input', { bubbles: true }));
+  return t.value;
+})()`);
+
+rec = await submitAndWait('PDF 填写表单', '#submit-pdf', before, 120000);
+if (rec && rec.status === 'done') {
+  const o = rec.outputs[0];
+  check('填写表单产物名带 _filled 后缀', /_filled\.pdf$/.test(o.name || ''), o.name);
+  const d = await download(o.url);
+  check('填写表单产物是 PDF', d.head.join() === '37,80,68,70', JSON.stringify(d));
+  const wire = rec.params || {};
+  check('表单值以对象形式透传到任务记录',
+    wire.form_values && wire.form_values.fullname === 'Zhang San',
+    JSON.stringify(wire.form_values));
 }
 
 /* ---------------------------------------------------------------- 4) OCR */

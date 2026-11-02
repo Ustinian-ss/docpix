@@ -47,7 +47,58 @@
 
   --topbar-h: 56px;
   --maxw: 1120px;
+
+  /* 半透明与特殊底色（必须跟着主题走，不然暗色下会「一脸白」） */
+  --code-bg: rgba(0, 0, 0, .06);
+  --preview-bg: #ffffff;
+  --backdrop: rgba(20, 30, 45, .45);
+  --on-accent: #ffffff;
 }
+
+/* ==========================================================================
+   暗色主题：只覆盖颜色变量，组件样式一行都不用改。
+   由 <html data-theme="dark"> 触发。这个属性由 index.html 里 <head> 的内联
+   脚本在首屏渲染前写入（没存过偏好就取 prefers-color-scheme），所以这里
+   不需要再写一份 @media —— 同一套颜色写两遍，改一处忘一处迟早不一致。
+   ========================================================================== */
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: #0f141b;
+  --surface: #161d26;
+  --surface-2: #1c2530;
+  --surface-3: #232e3b;
+  --border: #2a3644;
+  --border-strong: #3a4757;
+
+  --text: #e6edf5;
+  --text-muted: #9fb0c2;
+  --text-faint: #738699;
+
+  --accent: #4f8cff;
+  --accent-hover: #6ba0ff;
+  --accent-soft: #17253c;
+  --accent-border: #2c4a75;
+
+  --ok: #4ade80;
+  --ok-soft: #10261a;
+  --ok-border: #23503a;
+  --warn: #fbbf24;
+  --warn-soft: #2a210f;
+  --warn-border: #5a4520;
+  --danger: #f87171;
+  --danger-soft: #2b1414;
+  --danger-border: #5c2a2a;
+  --info: #7aa7ff;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, .40);
+  --shadow: 0 1px 3px rgba(0, 0, 0, .45), 0 6px 18px rgba(0, 0, 0, .35);
+
+  --code-bg: rgba(255, 255, 255, .07);
+  --preview-bg: #0b1017;
+  --backdrop: rgba(0, 0, 0, .62);
+}
+
 
 * { box-sizing: border-box; }
 
@@ -177,7 +228,7 @@ a:hover { text-decoration: underline; }
   padding: 0 5px;
   border-radius: var(--radius-pill);
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   font-size: 11px;
   font-weight: 600;
   line-height: 17px;
@@ -250,7 +301,7 @@ a:hover { text-decoration: underline; }
 .btn.primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   font-weight: 600;
 }
 .btn.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
@@ -317,6 +368,20 @@ a:hover { text-decoration: underline; }
   gap: 10px;
   margin: 14px 0 8px;
 }
+
+/* 文件列表右上角的一组小按钮（选择文件夹 / 清空） */
+.head-actions { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+
+/* 操作参数区下方的附加控件（如「读取表单字段」）；[hidden] 必须显式写，
+   否则 display:flex 会盖掉浏览器默认的 hidden 行为 */
+.op-extra {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 0 0 14px;
+}
+.op-extra[hidden] { display: none; }
 
 .filelist {
   list-style: none;
@@ -524,10 +589,10 @@ a:hover { text-decoration: underline; }
 .lang-chip.selected {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   font-weight: 600;
 }
-.lang-chip.selected .lang-tag { background: rgba(255, 255, 255, .25); color: #fff; }
+.lang-chip.selected .lang-tag { background: rgba(255, 255, 255, .25); color: var(--on-accent); }
 
 .lang-chip:disabled { opacity: .6; cursor: not-allowed; background: var(--surface-2); }
 
@@ -702,7 +767,7 @@ a:hover { text-decoration: underline; }
 .alert code, code.cmd {
   font-family: var(--mono);
   font-size: 12px;
-  background: rgba(0, 0, 0, .06);
+  background: var(--code-bg);
   border-radius: 4px;
   padding: 2px 7px;
   display: inline-block;
@@ -830,7 +895,7 @@ a:hover { text-decoration: underline; }
   position: fixed;
   inset: 0;
   z-index: 100;
-  background: rgba(20, 30, 45, .45);
+  background: var(--backdrop);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -895,7 +960,7 @@ a:hover { text-decoration: underline; }
   max-width: 100%;
   max-height: 100%;
   border-radius: var(--radius-sm);
-  background: #fff;
+  background: var(--preview-bg);
   box-shadow: var(--shadow-sm);
 }
 
@@ -904,7 +969,7 @@ a:hover { text-decoration: underline; }
   height: 100%;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: #fff;
+  background: var(--preview-bg);
 }
 
 .preview-text {
@@ -913,7 +978,7 @@ a:hover { text-decoration: underline; }
   margin: 0;
   padding: 14px;
   overflow: auto;
-  background: #fff;
+  background: var(--preview-bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   font-family: var(--mono);

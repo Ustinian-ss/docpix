@@ -30,7 +30,7 @@ from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps, ImageStat
 
 from . import runner
 
@@ -845,6 +845,131 @@ def render_rename(
     return body or src_path.stem
 
 
+def enhance(
+    src: Path | str,
+    dst: Path | str,
+    *,
+    upscale: float = 1.0,
+    sharpen: int = 120,
+    contrast: bool = True,
+    denoise: int = 0,
+    quality: int = 92,
+    auto_orient: bool = True,
+) -> Path:
+    """画质增强：降噪 → 放大 → 自动对比度 → 锐化，全部用 Pillow 完成。
+
+    说清楚它**不是**什么：这不是 AI 超分。它不会「猜」出原图没有的细节，
+    只能把已有的边缘拉得更干脆、把动态范围撑满。AI 超分要另带一个几十到
+    上百 MB 的模型文件，和本项目「轻量、离线、开箱即用」的定位冲突。
+    """
+    img = open_image(src, auto_orient=auto_orient)
+    try:
+        if img.mode not in ("RGB", "RGBA", "L"):
+            img = img.convert("RGBA" if "A" in img.getbands() else "RGB")
+
+        # 先降噪：放大之后噪点会跟着一起放大，先处理代价最小、效果最好
+        if int(denoise or 0) > 0:
+            for _ in range(min(3, int(denoise))):
+                img = img.filter(ImageFilter.MedianFilter(size=3))
+
+        scale = float(upscale or 1.0)
+        if abs(scale - 1.0) > 1e-6:
+            width = max(1, int(round(img.width * scale)))
+            height = max(1, int(round(img.height * scale)))
+            img = img.resize((width, height), Image.LANCZOS)
+
+        if contrast:
+            if img.mode == "RGBA":
+                # 自动对比度会丢掉 alpha，拆开处理再合回去
+                red, green, blue, alpha = img.split()
+                rgb = ImageOps.autocontrast(Image.merge("RGB", (red, green, blue)), cutoff=1)
+                img = Image.merge("RGBA", (*rgb.split(), alpha))
+            else:
+                img = ImageOps.autocontrast(img, cutoff=1)
+
+        amount = int(sharpen or 0)
+        if amount > 0:
+            img = img.filter(
+                ImageFilter.UnsharpMask(radius=1.4, percent=amount, threshold=3)
+            )
+    except Exception as exc:
+        raise runner.EngineError(f"增强失败 {Path(src).name}：{exc}") from exc
+
+    return save(img, dst, quality=quality)
+
+
+def _corner_background(rgb: Image.Image, patch: int = 4) -> tuple[int, int, int]:
+    """按四个角的一小块像素取平均色，当作背景色。"""
+    width, height = rgb.size
+    size = max(1, min(patch, max(1, width // 4), max(1, height // 4)))
+    boxes = [
+        (0, 0, size, size),
+        (width - size, 0, width, size),
+        (0, height - size, size, height),
+        (width - size, height - size, width, height),
+    ]
+    totals = [0.0, 0.0, 0.0]
+    for box in boxes:
+        mean = ImageStat.Stat(rgb.crop(box)).mean
+        for channel in range(3):
+            totals[channel] += mean[channel]
+    return tuple(round(total / len(boxes)) for total in totals)  # type: ignore[return-value]
+
+
+def remove_bg(
+    src: Path | str,
+    dst: Path | str,
+    *,
+    tolerance: int = 18,
+    feather: int = 8,
+    bg_color: str = "",
+    quality: int = 92,
+    auto_orient: bool = True,
+) -> Path:
+    """抠掉**纯色背景**，输出带透明通道的图。
+
+    做法是四角采样出背景色，再把每像素与背景色的最大通道色差当作
+    「离背景有多远」：色差在 ``tolerance`` 以内全透明，之后 ``feather``
+    个色阶内渐变到不透明，边缘就不会有锯齿。
+
+    适用：图标、白底商品图、扫描稿这类背景基本是一块纯色的图。
+    **不适用**复杂背景 —— 那需要真正的抠图模型，不是这点代码能替代的。
+    四角颜色差别很大时（比如照片），最好用 ``bg_color`` 手动指定背景色。
+    """
+    img = open_image(src, auto_orient=auto_orient)
+    try:
+        rgba = img.convert("RGBA")
+        rgb = rgba.convert("RGB")
+
+        if str(bg_color or "").strip():
+            background = parse_color(bg_color, (255, 255, 255))
+        else:
+            background = _corner_background(rgb)
+
+        diff = ImageChops.difference(rgb, Image.new("RGB", rgb.size, background))
+        # 取三个通道里最大的差值，避免「只是偏离一个通道」被当成没差
+        red_diff, green_diff, blue_diff = diff.split()
+        max_diff = ImageChops.lighter(ImageChops.lighter(red_diff, green_diff), blue_diff)
+
+        tol = max(0, min(255, int(tolerance)))
+        fade = max(1, int(feather))
+        span = 255.0 / fade
+
+        def to_alpha(value: int, tol: int = tol, span: float = span, fade: int = fade) -> int:
+            if value <= tol:
+                return 0
+            if value >= tol + fade:
+                return 255
+            return int((value - tol) * span)
+
+        alpha = max_diff.point(to_alpha)
+        rgba.putalpha(alpha)
+    except Exception as exc:
+        raise runner.EngineError(f"抠图失败 {Path(src).name}：{exc}") from exc
+
+    return save(rgba, dst, quality=quality)
+
+
 def batch(
     inputs: Iterable[Path | str],
     outdir: Path | str,
@@ -933,10 +1058,16 @@ _BATCH_OPS: dict[str, Callable[..., Path]] = {
     "strip": strip,
     "to_ico": to_ico,
     "rename": rename,
+    "enhance": enhance,
+    "remove_bg": remove_bg,
 }
 
 #: 产物扩展名与源文件无关的操作
-_BATCH_OUT_EXT: dict[str, str] = {"to_ico": "ico"}
+_BATCH_OUT_EXT: dict[str, str] = {
+    "to_ico": "ico",
+    # 抠图必须出 PNG —— JPEG 没有透明通道，存过去会变成一块黑底
+    "remove_bg": "png",
+}
 
 
 __all__ = [
@@ -944,5 +1075,6 @@ __all__ = [
     "normalize_ext", "open_image", "info", "frame_count", "save", "convert",
     "resize", "compress", "crop", "rotate", "flip", "watermark_text",
     "watermark_image", "combine", "strip", "to_ico", "rename", "render_rename",
+    "enhance", "remove_bg",
     "preview_bytes", "batch", "parse_color", "load_font",
 ]

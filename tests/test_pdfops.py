@@ -157,3 +157,102 @@ def test_broken_pdf_reports_error(workdir: Path):
 def test_make_pdf_helper_pages(workdir: Path):
     p = make_pdf(workdir / "five.pdf", pages=5)
     assert pdfops.page_count(p) == 5
+
+# ------------------------------------------------------------ 表单 / 批注
+
+
+def make_form_pdf(path: Path) -> Path:
+    """用 reportlab 造一个带 AcroForm 的 PDF（两个文本框 + 一个复选框）。"""
+    from reportlab.pdfgen import canvas
+
+    c = canvas.Canvas(str(path), pagesize=(400, 300))
+    c.setFont("Helvetica", 12)
+    c.drawString(50, 260, "docpix form sample")
+    c.acroForm.textfield(name="fullname", x=50, y=200, width=220, height=24,
+                         fontSize=12, borderStyle="inset", forceBorder=True)
+    c.acroForm.textfield(name="email", x=50, y=150, width=220, height=24,
+                         fontSize=12, borderStyle="inset", forceBorder=True)
+    c.acroForm.checkbox(name="agree", x=50, y=110, size=18, forceBorder=True)
+    c.showPage()
+    c.save()
+    return path
+
+
+def test_list_fields(workdir: Path):
+    src = make_form_pdf(workdir / "form.pdf")
+    fields = pdfops.list_fields(src)
+    names = {f["name"] for f in fields}
+    assert names == {"fullname", "email", "agree"}, names
+    kinds = {f["name"]: f["type"] for f in fields}
+    assert kinds["fullname"] == "text"
+    assert kinds["agree"] == "button"
+    assert all(f["read_only"] is False for f in fields)
+
+
+def test_fill_form_roundtrip(workdir: Path):
+    from pypdf import PdfReader
+
+    src = make_form_pdf(workdir / "form.pdf")
+    out = pdfops.fill_form(src, workdir / "filled.pdf",
+                           {"fullname": "张三", "email": "docpix@example.com"})
+    assert out.is_file() and out.stat().st_size > 0
+
+    fields = {f["name"]: f["value"] for f in pdfops.list_fields(out)}
+    assert fields["fullname"] == "张三"
+    assert fields["email"] == "docpix@example.com"
+
+    # 原文件不能被改动
+    original = {f["name"]: f["value"] for f in pdfops.list_fields(src)}
+    assert original["fullname"] == ""
+
+    # flatten 会把外观流作为 XObject 画进页面（字段对象本身仍保留，
+    # pypdf 的语义就是这样）。用 ASCII 值：中文画不进外观流，见下一个用例。
+    def page_xobjects(path: Path) -> list[str]:
+        res = PdfReader(str(path)).pages[0].get("/Resources") or {}
+        xo = res.get("/XObject")
+        return [str(k) for k in xo] if xo else []
+
+    plain = pdfops.fill_form(src, workdir / "plain.pdf", {"fullname": "Li Si"})
+    flat = pdfops.fill_form(src, workdir / "flat.pdf", {"fullname": "Li Si"}, flatten=True)
+    assert pdfops.page_count(flat) == 1
+    assert {f["name"]: f["value"] for f in pdfops.list_fields(flat)}["fullname"] == "Li Si"
+    assert page_xobjects(plain) == []
+    assert "/Fm_fullname" in page_xobjects(flat), "flatten 应该把外观流画进页面内容"
+
+
+def test_fill_form_cjk_sets_need_appearances(workdir: Path):
+    """中文填进去的「值」必须存住，并让阅读器自己重新渲染外观。"""
+    from pypdf import PdfReader
+
+    src = make_form_pdf(workdir / "form.pdf")
+    out = pdfops.fill_form(src, workdir / "cjk.pdf", {"fullname": "张三丰"})
+
+    fields = {f["name"]: f["value"] for f in pdfops.list_fields(out)}
+    assert fields["fullname"] == "张三丰"
+
+    acro = PdfReader(str(out)).trailer["/Root"]["/AcroForm"]
+    assert bool(acro.get("/NeedAppearances")) is True, "中文字段需要 NeedAppearances"
+
+
+def test_fill_form_rejects_empty(workdir: Path):
+    src = make_form_pdf(workdir / "form.pdf")
+    with pytest.raises(runner.EngineError):
+        pdfops.fill_form(src, workdir / "x.pdf", {})
+
+
+def test_add_note(sample_pdf: Path, workdir: Path):
+    from pypdf import PdfReader
+
+    out = pdfops.add_note(sample_pdf, workdir / "noted.pdf", "这里需要复核",
+                          page=2, position="bottom-left")
+    reader = PdfReader(str(out))
+    assert len(reader.pages) == 3
+    annots = reader.pages[1].get("/Annots")
+    assert annots, "第 2 页应该有批注"
+    contents = " ".join(str(a.get_object().get("/Contents", "")) for a in annots)
+    assert "这里需要复核" in contents
+    # 只加在第 2 页
+    assert not reader.pages[0].get("/Annots")
+
+    with pytest.raises(runner.EngineError):
+        pdfops.add_note(sample_pdf, workdir / "x.pdf", "   ")
