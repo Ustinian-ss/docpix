@@ -6,8 +6,6 @@ import json
 import time
 from pathlib import Path
 
-import pytest
-
 
 def wait_done(client, job_id: str, timeout: float = 60.0) -> dict:
     deadline = time.time() + timeout

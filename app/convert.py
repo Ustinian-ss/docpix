@@ -21,9 +21,9 @@ docpix 的核心思想：不自己实现格式解析，而是把「源格式 →
 from __future__ import annotations
 
 import shutil
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Sequence
 
 from . import config
 from .engines import imageops, office, pandoc, pdfops, runner

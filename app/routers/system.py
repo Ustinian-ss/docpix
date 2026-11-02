@@ -40,7 +40,6 @@ def _engines() -> list[dict]:
 
 @router.get("", response_model=SystemInfo)
 def system_info() -> SystemInfo:
-    missing = registry.missing_required()
     return SystemInfo(
         version=__version__,
         python=sys.version.split()[0],

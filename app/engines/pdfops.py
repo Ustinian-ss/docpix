@@ -18,8 +18,8 @@ reportlab     BSD-3-Clause        生成页码 / 水印叠加层
 from __future__ import annotations
 
 import io
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable
 
 import pikepdf
 import pypdfium2 as pdfium
@@ -31,7 +31,6 @@ from reportlab.pdfbase.cidfonts import UnicodeCIDFont
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas as rl_canvas
 
-from .. import config
 from . import registry, runner
 
 
@@ -345,13 +344,15 @@ _PROFILES = {
 
 def _downsample_images(pdf: pikepdf.Pdf, quality: int, max_dim: int) -> int:
     """把页面里的位图重新编码为更小的 JPEG，返回处理的图像数量。"""
-    from PIL import Image
     from pikepdf import PdfImage
+    from PIL import Image
 
     touched = 0
     for page in pdf.pages:
         try:
-            images = dict(page.images)
+            # pikepdf 10.x 起 Page.images 已弃用，get_images() 默认还会递归
+            # 进 form XObject，能压到更多嵌在表单里的位图。
+            images = dict(page.get_images())
         except Exception:
             continue
         for _name, stream in images.items():
@@ -536,11 +537,14 @@ def add_page_numbers(
     if reader.is_encrypted:
         reader.decrypt("")
     total = len(reader.pages)
-    writer = PdfWriter()
+    # 先把页面克隆进 writer，再在 writer 自己的页对象上 merge。
+    # pypdf 对「未挂到 writer 的页调 replace_contents」已标记弃用（7.0 移除），
+    # clone_from 是官方推荐的写法。
+    writer = PdfWriter(clone_from=reader)
     font = cjk_font()
     margin = margin_mm * mm
 
-    for i, page in enumerate(reader.pages):
+    for i, page in enumerate(writer.pages):
         box = page.mediabox
         w, h = float(box.width), float(box.height)
         label = (
@@ -564,7 +568,6 @@ def add_page_numbers(
 
         overlay = _overlay(w, h, draw)
         page.merge_page(PdfReader(overlay).pages[0])
-        writer.add_page(page)
 
     dst_path = Path(dst)
     dst_path.parent.mkdir(parents=True, exist_ok=True)
@@ -585,7 +588,6 @@ def add_watermark(
     pages: str | None = None,
 ) -> Path:
     """叠加文字水印。"""
-    from pypdf import Transformation
 
     reader = PdfReader(str(src))
     if reader.is_encrypted:
@@ -593,10 +595,10 @@ def add_watermark(
     total = len(reader.pages)
     targets = {pi for g in parse_ranges(pages, total) for pi in g} if pages else set(range(total))
 
-    writer = PdfWriter()
+    writer = PdfWriter(clone_from=reader)
     font = cjk_font()
 
-    for i, page in enumerate(reader.pages):
+    for i, page in enumerate(writer.pages):
         if i in targets:
             box = page.mediabox
             w, h = float(box.width), float(box.height)
@@ -613,7 +615,6 @@ def add_watermark(
 
             overlay = _overlay(w, h, draw)
             page.merge_page(PdfReader(overlay).pages[0], over=True)
-        writer.add_page(page)
 
     dst_path = Path(dst)
     dst_path.parent.mkdir(parents=True, exist_ok=True)
@@ -638,11 +639,11 @@ def add_image_watermark(
     reader = PdfReader(str(src))
     if reader.is_encrypted:
         reader.decrypt("")
-    writer = PdfWriter()
+    writer = PdfWriter(clone_from=reader)
     img_path = str(image)
     margin = margin_mm * mm
 
-    for page in reader.pages:
+    for page in writer.pages:
         box = page.mediabox
         w, h = float(box.width), float(box.height)
 
@@ -668,7 +669,6 @@ def add_image_watermark(
 
         overlay = _overlay(w, h, draw)
         page.merge_page(PdfReader(overlay).pages[0], over=True)
-        writer.add_page(page)
 
     dst_path = Path(dst)
     dst_path.parent.mkdir(parents=True, exist_ok=True)

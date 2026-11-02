@@ -80,8 +80,7 @@ def run(
             cwd=str(cwd) if cwd else None,
             env=env,
             input=stdin_data,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
             timeout=timeout,
             check=False,
         )

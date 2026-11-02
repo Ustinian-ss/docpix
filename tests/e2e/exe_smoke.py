@@ -29,7 +29,6 @@ import shutil
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -53,12 +52,12 @@ def submit(kind: str, op: str, params: dict, files: list[Path]):
     boundary = "----docpixsmoke"
     body = b""
     for k, v in (("kind", kind), ("op", op), ("params", json.dumps(params, ensure_ascii=False))):
-        body += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n").encode("utf-8")
+        body += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n").encode()
     for p in files:
         body += (
             f"--{boundary}\r\nContent-Disposition: form-data; name=\"files\"; "
             f"filename=\"{p.name}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
-        ).encode("utf-8") + p.read_bytes() + b"\r\n"
+        ).encode() + p.read_bytes() + b"\r\n"
     body += f"--{boundary}--\r\n".encode()
     req = urllib.request.Request(
         f"{BASE}/api/jobs", data=body, method="POST",

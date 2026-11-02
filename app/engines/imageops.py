@@ -24,8 +24,8 @@ import inspect
 import io
 import math
 import uuid
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
-from typing import Callable, Iterable, Sequence
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
@@ -518,18 +518,18 @@ def crop(
     try:
         w, h = img.size
         if unit in ("%", "percent"):
-            l = round(w * float(left) / 100)
-            t = round(h * float(top) / 100)
-            r = w - round(w * float(right or 0) / 100)
-            b = h - round(h * float(bottom or 0) / 100)
+            x0 = round(w * float(left) / 100)
+            y0 = round(h * float(top) / 100)
+            x1 = w - round(w * float(right or 0) / 100)
+            y1 = h - round(h * float(bottom or 0) / 100)
         else:
-            l = int(left)
-            t = int(top)
-            r = w - int(right or 0)
-            b = h - int(bottom or 0)
-        l, t = max(0, min(l, w - 1)), max(0, min(t, h - 1))
-        r, b = max(l + 1, min(r, w)), max(t + 1, min(b, h))
-        out = img.crop((l, t, r, b))
+            x0 = int(left)
+            y0 = int(top)
+            x1 = w - int(right or 0)
+            y1 = h - int(bottom or 0)
+        x0, y0 = max(0, min(x0, w - 1)), max(0, min(y0, h - 1))
+        x1, y1 = max(x0 + 1, min(x1, w)), max(y0 + 1, min(y1, h))
+        out = img.crop((x0, y0, x1, y1))
         if out.width < 1 or out.height < 1:
             raise runner.EngineError("裁剪区域为空，请检查参数。")
         return save(out, dst, quality=quality)

@@ -2,6 +2,30 @@
 
 本项目的版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 未发布
+
+工程化收尾，不改功能与接口。
+
+### 修复
+
+* **PDF 压缩扫不到嵌在表单里的位图**：`_downsample_images` 用的是 `pikepdf.Page.images`，
+  该属性在 pikepdf 10.x 已弃用，且不会递归进 form XObject。改用
+  `page.get_images()`（默认递归），压缩率更稳定，也避免了下个主版本直接报错。
+* **页码 / 文字水印 / 图片水印触发的 pypdf 弃用告警**：原来是先 `PdfWriter()`、
+  再对 `reader.pages` 里的页调 `merge_page()`，pypdf 已标记这种「未挂到 writer 的页
+  调 `replace_contents`」的用法不可靠（7.0 移除）。三处统一改成
+  `PdfWriter(clone_from=reader)`，在 writer 自己的页对象上叠加。
+* `crop()` 里 `l/t/r/b` 单字母变量改为 `x0/y0/x1/y1`（ruff E741）。
+* `system_info()` 删掉一处赋值后从未使用的 `registry.missing_required()`。
+
+### 质量
+
+* ruff 全绿（`E/F/W/I/UP/B/C4` 共 20 项告警清零）。
+* `runner.run()` 改用 `capture_output=True`。
+* 重新验证发布链路：`pytest` 86 项、HTTP 冒烟 28 项、界面无头 Edge 58 项，
+  以及 **打包产物** 的 28 项冒烟（HEIC/libheif、pdfium 渲染、`ocrmypdf` 子进程重入）
+  全部通过。
+
 ## v1.0.0（2026-10-03）
 
 首个正式版本。定位：**本地优先**的文档 / 图片转换服务 —— 默认只监听

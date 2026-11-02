@@ -16,7 +16,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from . import config
 
 
-class JobStatus(str, Enum):
+class JobStatus(str, Enum):  # noqa: UP042 —— 故意不用 StrEnum：3.11 的 StrEnum 会把
+    # ``str(成员)`` 变成裸值，而本项目多处用 ``str(status)`` 做日志与文件名，
+    # 保留 (str, Enum) 可以同时兼容 JSON 序列化与显式字符串化两种用法。
     pending = "pending"
     running = "running"
     done = "done"
