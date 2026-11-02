@@ -130,3 +130,45 @@ def test_batch_convert(sample_jpg: Path, sample_png: Path, workdir: Path):
     assert all(p.suffix == ".png" and p.stat().st_size > 0 for p in produced)
     with pytest.raises(runner.EngineError):
         imageops.batch([sample_jpg], out, "nope", params={})
+
+
+def test_rename_batch_applies_pattern(sample_jpg: Path, sample_png: Path, workdir: Path):
+    """重命名：按模板产名、序号补零、扩展名不变时字节完全一致。"""
+    out = workdir / "renamed"
+    produced = imageops.batch(
+        [sample_jpg, sample_png],
+        out,
+        "rename",
+        params={"rename_pattern": "照片_{date}_{index}", "rename_start": 1, "rename_pad": 3},
+    )
+
+    names = [p.name for p in produced]
+    assert names[0].startswith("照片_") and names[0].endswith("_001.jpg")
+    assert names[1].endswith("_002.png")
+
+    # 同扩展名走字节复制：内容必须与原图逐字节相同（不重新编码）
+    assert produced[0].read_bytes() == sample_jpg.read_bytes()
+    assert produced[1].read_bytes() == sample_png.read_bytes()
+
+
+def test_rename_pattern_sanitizes_and_falls_back(sample_jpg: Path, workdir: Path):
+    """非法字符被替换；模板渲染成空时退回原名，避免产出空文件名。"""
+    out = workdir / "sanitized"
+    produced = imageops.batch(
+        [sample_jpg], out, "rename", params={"rename_pattern": 'a/b:c*?"<>|d'}
+    )
+    assert produced[0].name == "a_b_c______d.jpg"
+
+    fallback = imageops.batch([sample_jpg], out, "rename", params={"rename_pattern": "..."})
+    assert fallback[0].name == "sample.jpg"
+
+
+def test_rename_can_change_format(sample_jpg: Path, workdir: Path):
+    """同时指定 format 时按目标格式转码，而不是简单复制。"""
+    out = workdir / "refmt"
+    produced = imageops.batch(
+        [sample_jpg], out, "rename", params={"format": "png", "rename_pattern": "转码_{name}"}
+    )
+    assert produced[0].name == "转码_sample.png"
+    with Image.open(produced[0]) as im:
+        assert im.format == "PNG"

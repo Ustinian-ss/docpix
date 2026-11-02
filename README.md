@@ -24,7 +24,7 @@ FastAPI 后端 + 零构建中文前端，全部引擎以**独立进程**方式�
 
 | 分类 | 能力 |
 | --- | --- |
-| **图片**（11 个操作） | 格式转换（JPG/PNG/WebP/AVIF/HEIC/BMP/GIF/TIFF/ICO）、缩放（fit/contain/cover/stretch）、压缩、裁剪、旋转、翻转、文字水印、图片水印、清除 EXIF/GPS/ICC、多图拼接、生成 `.ico` 图标 |
+| **图片**（12 个操作） | 格式转换（JPG/PNG/WebP/AVIF/HEIC/BMP/GIF/TIFF/ICO）、缩放（fit/contain/cover/stretch）、压缩、裁剪、旋转、翻转、文字水印、图片水印、清除 EXIF/GPS/ICC、多图拼接、生成 `.ico` 图标、批量重命名（模板化，同格式时字节级复制） |
 | **PDF**（18 个操作） | 合并、拆分（每页/范围/对半/每 N 页）、取页、删页、重排、旋转、压缩、加密、解密、页码、文字水印、图片水印、转图片、图片转 PDF、抽取文本、改元数据、线性化、修复 |
 | **文档转换** | 任意「源格式 → 目标格式」，由链路规划器自动拼接 Pandoc 与 LibreOffice 的步骤 |
 | **OCR** | 扫描件 PDF → 可搜索 PDF（`ocrmypdf` + Tesseract），图片 → 文本 / PDF；中英日韩等 10 种语言；输出类型（pdf / pdfa-1/2/3 / txt）与语言列表都由后端能力表驱动 |

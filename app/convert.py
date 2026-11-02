@@ -405,6 +405,7 @@ def capability_summary() -> dict:
         "image_ops": [
             "convert", "resize", "compress", "crop", "rotate", "flip",
             "watermark_text", "watermark_image", "strip", "combine", "to_ico",
+            "rename",
         ],
         "ocr_output_types": ["pdf", "pdfa", "pdfa-1", "pdfa-2", "pdfa-3", "txt"],
     }

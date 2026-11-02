@@ -23,8 +23,11 @@ from __future__ import annotations
 import inspect
 import io
 import math
+import re
+import shutil
 import uuid
 from collections.abc import Callable, Iterable, Sequence
+from datetime import datetime
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
@@ -767,6 +770,81 @@ def preview_bytes(src: Path | str, *, max_dim: int = 1600, quality: int = 82) ->
         img.close()
 
 
+def rename(
+    src: Path | str,
+    dst: Path | str,
+    *,
+    quality: int = 92,
+) -> Path:
+    """按新文件名产出一份副本（「批量重命名」的底层操作）。
+
+    扩展名不变时直接字节复制 —— 无损、也不重新编码，几毫秒就能处理完一张；
+    只有在同时改了格式（``format`` 参数）时才真正走一次转码。
+
+    真正的新文件名由 :func:`batch` 按 ``rename_pattern`` 渲染后传进来。
+    """
+    src_path = Path(src)
+    dst_path = Path(dst)
+    dst_path.parent.mkdir(parents=True, exist_ok=True)
+
+    src_ext = normalize_ext(src_path.suffix)
+    dst_ext = normalize_ext(dst_path.suffix)
+    if src_ext == dst_ext:
+        shutil.copyfile(src_path, dst_path)
+        return dst_path
+
+    img = open_image(src_path)
+    try:
+        return save(img, dst_path, quality=quality)
+    finally:
+        img.close()
+
+
+#: 文件名里不能出现的字符（Windows 规则，顺带把控制字符也换掉）
+_ILLEGAL_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+
+def render_rename(
+    pattern: str,
+    src: Path | str,
+    index: int = 0,
+    *,
+    ext: str = "",
+    start: int = 1,
+    pad: int = 0,
+    now: datetime | None = None,
+) -> str:
+    """把命名模板渲染成一个不含扩展名的文件名主体。
+
+    支持的占位符：
+
+    =========== ===============================================
+    ``{name}``   原文件名（不含扩展名）
+    ``{index}``  序号，从 ``start`` 起；``pad`` 补零（如 001）
+    ``{n}``      ``{index}`` 的简写
+    ``{ext}``    目标扩展名（不含点）
+    ``{date}``   当天日期 ``YYYYMMDD``
+    =========== ===============================================
+
+    渲染结果会过滤掉 Windows 非法字符，并去掉首尾的空格与点；
+    如果过滤后什么都不剩，就退回原名，避免产出空文件名。
+    """
+    src_path = Path(src)
+    number = start + index
+    token = str(number).zfill(int(pad)) if int(pad or 0) > 0 else str(number)
+    stamp = (now or datetime.now()).strftime("%Y%m%d")
+
+    body = str(pattern or "{name}")
+    body = body.replace("{name}", src_path.stem)
+    body = body.replace("{index}", token)
+    body = body.replace("{n}", token)
+    body = body.replace("{ext}", ext or normalize_ext(src_path.suffix))
+    body = body.replace("{date}", stamp)
+
+    body = _ILLEGAL_NAME.sub("_", body).strip(" .")
+    return body or src_path.stem
+
+
 def batch(
     inputs: Iterable[Path | str],
     outdir: Path | str,
@@ -792,7 +870,21 @@ def batch(
         dst_ext = out_ext or _BATCH_OUT_EXT.get(op) or normalize_ext(src.suffix) or "png"
         if op == "convert" and not out_ext:
             raise runner.EngineError("图片格式转换需要指定 format 参数。")
-        dst = _unique_path(out_dir, f"{src.stem}_out.{dst_ext}")
+
+        if op == "rename":
+            # 重命名的产物名由模板决定，而不是固定加 _out 后缀
+            stem = render_rename(
+                str(params.get("rename_pattern") or "{name}"),
+                src,
+                i,
+                ext=dst_ext,
+                start=int(params.get("rename_start") or 1),
+                pad=int(params.get("rename_pad") or 0),
+            )
+            dst = _unique_path(out_dir, f"{stem}.{dst_ext}")
+        else:
+            dst = _unique_path(out_dir, f"{src.stem}_out.{dst_ext}")
+
         fn(src, dst, **_accepted_kwargs(fn, params))
         produced.append(dst)
         if progress:
@@ -840,6 +932,7 @@ _BATCH_OPS: dict[str, Callable[..., Path]] = {
     "watermark_image": watermark_image,
     "strip": strip,
     "to_ico": to_ico,
+    "rename": rename,
 }
 
 #: 产物扩展名与源文件无关的操作
@@ -850,6 +943,6 @@ __all__ = [
     "INPUT_FORMATS", "OUTPUT_FORMATS", "available_formats", "format_for_ext",
     "normalize_ext", "open_image", "info", "frame_count", "save", "convert",
     "resize", "compress", "crop", "rotate", "flip", "watermark_text",
-    "watermark_image", "combine", "strip", "to_ico", "preview_bytes", "batch",
-    "parse_color", "load_font",
+    "watermark_image", "combine", "strip", "to_ico", "rename", "render_rename",
+    "preview_bytes", "batch", "parse_color", "load_font",
 ]

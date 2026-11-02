@@ -281,6 +281,37 @@ if (rec && rec.status === 'done') {
     d.head.join() === '0,0,1,0', `${o.name} head=${d.head.join()} ${d.size}B`);
   info('to_ico 产物', `${o.name} ${d.size}B`);
 }
+
+/* ------------------------- 2c) rename（批量重命名，第 12 个图片操作） */
+await ev(`document.querySelector('#tabs .tab[data-tab="image"]').click()`);
+await sleep(300);
+before = await getIdSet();
+await setFiles('#input-image', [`${IN}/img_a.png`, `${IN}/img_b.png`]);
+await sleep(300);
+await setSelect('#op-image', 'rename');
+const renameOpts = await ev(`[...document.querySelectorAll('#op-image option')].map(o => o.value)`);
+check('图片操作下拉里有 rename', renameOpts.includes('rename'), JSON.stringify(renameOpts));
+const renameFieldIds = await ev(`['rename_pattern','rename_start','rename_pad']
+  .map((n) => document.getElementById('fld-' + n) !== null)`);
+check('rename 表单有 模板/起点/补零 三个字段', renameFieldIds.every(Boolean),
+  JSON.stringify(renameFieldIds));
+const patternSet = await ev(`(() => {
+  const el = document.getElementById('fld-rename_pattern');
+  if (!el) return 'missing-input';
+  el.value = 'ui_{index}';
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+  return el.value;
+})()`);
+check('rename 模板能写入表单', patternSet === 'ui_{index}', String(patternSet));
+rec = await submitAndWait('图片 rename（模板命名）', '#submit-image', before, 120000);
+if (rec && rec.status === 'done') {
+  const names = rec.outputs.map((o) => o.name);
+  // 同格式走字节复制，所以扩展名保持不变
+  check('rename 产物名套用了模板', names.length === 2 && names.every((n) => /^ui_\d+\.png$/.test(n)),
+    JSON.stringify(names));
+  info('rename 产物', names.join(', '));
+}
 }
 
 /* ------------------------------------------------------------ 3) md → pdf */

@@ -41,12 +41,20 @@ OCR（`ocrmypdf` 子进程重入）**并校验产物的可检索文本层**、�
 ```powershell
 # 起无头 Edge（开着调试端口并打开页面）
 & "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" `
-    --headless=new --remote-debugging-port=9222 --user-data-dir=$env:TEMP\docpix-edge `
+    --headless=new --remote-debugging-port=9222 --disable-extensions `
+    --user-data-dir=$env:TEMP\docpix-edge `
     http://127.0.0.1:8765/
 
-# 另一终端跑断言（58 项：标签页、操作下拉、参数表单、真实上传→任务→产物、预览弹窗…）
+# 另一终端跑断言（65 项：标签页、操作下拉、参数表单、真实上传→任务→产物、预览弹窗…）
 node tests\e2e\ui_e2e.mjs
 ```
+
+> **每次跑之前删掉 user-data-dir，或换一个新目录。**
+> 复用同一个 profile 会让 Edge 里残留的扩展/session 在页面加载时抛
+> `Could not establish connection. Receiving end does not exist.`——
+> 那是浏览器内部消息、与 docpix 无关，但脚本会把控制台异常计入
+> `consoleErrors` 并以退出码 2 结束，看起来像我们自己的前端崩了。
+> 加上 `--disable-extensions` 也能避免。
 
 可配环境变量：`DOCPIX_ORIGIN`（默认 `http://127.0.0.1:8765`）、
 `DOCPIX_CDP`（默认 `http://127.0.0.1:9222`）、`DOCPIX_FIXTURES`（默认本目录 `fixtures/`）、

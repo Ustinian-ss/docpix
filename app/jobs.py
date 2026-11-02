@@ -114,6 +114,12 @@ _IMAGE_PARAM_KEYS = {
     "quality", "format", "width", "height", "mode", "max_dim", "left", "top",
     "right", "bottom", "unit", "angle", "axis", "text", "position", "opacity",
     "font_size", "color", "margin", "scale", "direction", "gap", "background",
+    # 下面几个曾经被漏掉，导致参数被静默丢弃、只能用默认值：
+    "margin_mm",        # watermark_image 的边距
+    "size",             # to_ico 的最大边长
+    "rename_pattern",   # 批量重命名的模板
+    "rename_start",     # 序号起点
+    "rename_pad",       # 序号补零位数
 }
 
 

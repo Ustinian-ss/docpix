@@ -58,6 +58,7 @@ const OP_LABELS = {
   strip: '清除元数据',
   combine: '拼接',
   to_ico: '生成图标',
+  rename: '批量重命名',
   merge: '合并',
   split: '拆分',
   extract_pages: '提取页面',
@@ -356,6 +357,16 @@ const IMAGE_OPS = {
   to_ico: {
     hint: '生成 Windows 图标 .ico，内嵌多种尺寸；size 为最大边长。',
     fields: [F.num('size', '最大边长 (px)', { min: 16, max: 256, value: 256 })],
+  },
+  rename: {
+    hint:
+      '按模板批量重命名；扩展名不变时是字节级复制（无损、最快）。' +
+      '占位符：{name} 原名、{index}/{n} 序号、{ext} 扩展名、{date} 当天日期。',
+    fields: [
+      F.text('rename_pattern', '命名模板', { value: '{name}', placeholder: '例如：照片_{date}_{index}' }),
+      F.num('rename_start', '序号起点', { min: 0, value: 1 }),
+      F.num('rename_pad', '序号补零位数', { min: 0, max: 12, value: 3 }),
+    ],
   },
 };
 

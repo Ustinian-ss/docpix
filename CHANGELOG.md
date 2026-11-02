@@ -4,10 +4,22 @@
 
 ## 未发布
 
-工程化收尾，不改功能与接口。
+### 新增
+
+* **图片批量重命名**（第 12 个图片操作）：按模板生成新文件名，占位符
+  `{name}` / `{index}` / `{n}` / `{ext}` / `{date}`，支持序号起点与补零位数。
+  * 扩展名不变时走**字节级复制**，不重新编码 —— 无损且几乎不耗 CPU；
+  * 模板里的 Windows 非法字符会被替换成 `_`，渲染成空则退回原名；
+  * 同时给 `format` 时会先转码再按模板命名。
+
+工程化收尾，其余不改功能与接口。
 
 ### 修复
 
+* **任务层丢弃图片参数**：`_IMAGE_PARAM_KEYS` 白名单漏掉了 `margin_mm`、
+  `size`、以及新增的重命名参数，导致 `to_ico` 的 `size` 永远取默认 256、
+  `watermark_image` 的边距永远取 5mm —— 前端改了也没用，且不报错。
+  已补齐白名单。
 * **PDF 压缩扫不到嵌在表单里的位图**：`_downsample_images` 用的是 `pikepdf.Page.images`，
   该属性在 pikepdf 10.x 已弃用，且不会递归进 form XObject。改用
   `page.get_images()`（默认递归），压缩率更稳定，也避免了下个主版本直接报错。
@@ -22,7 +34,7 @@
 
 * ruff 全绿（`E/F/W/I/UP/B/C4` 共 20 项告警清零）。
 * `runner.run()` 改用 `capture_output=True`。
-* 重新验证发布链路：`pytest` 86 项、HTTP 冒烟 28 项、界面无头 Edge 58 项，
+* 重新验证发布链路：`pytest` 89 项、HTTP 冒烟 28 项、界面无头 Edge 58 项，
   以及 **打包产物** 的 28 项冒烟（HEIC/libheif、pdfium 渲染、`ocrmypdf` 子进程重入）
   全部通过。
 

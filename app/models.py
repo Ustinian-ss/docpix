@@ -95,6 +95,16 @@ class TaskParams(BaseModel):
     direction: str = "vertical"
     gap: int = 0
     background: str = "#ffffff"
+    #: to_ico 的最大边长
+    size: int = 256
+
+    # ---- 批量重命名 ----
+    #: 命名模板，支持 {name} {index} {n} {ext} {date}
+    rename_pattern: str = "{name}"
+    #: 序号起点
+    rename_start: int = 1
+    #: 序号补零位数（0 = 不补零）
+    rename_pad: int = 0
 
     # ---- PDF ----
     pages: str | None = None
@@ -154,6 +164,20 @@ class TaskParams(BaseModel):
         if not 0.01 <= float(v) <= 1.0:
             raise ValueError("scale 必须在 0.01–1.0 之间")
         return float(v)
+
+    @field_validator("rename_pad")
+    @classmethod
+    def _rename_pad(cls, v: int) -> int:
+        if not 0 <= int(v) <= 12:
+            raise ValueError("序号补零位数必须在 0–12 之间")
+        return int(v)
+
+    @field_validator("rename_start")
+    @classmethod
+    def _rename_start(cls, v: int) -> int:
+        if int(v) < 0:
+            raise ValueError("序号起点不能为负数")
+        return int(v)
 
     @field_validator("margin", "gap", "font_size", "start_at")
     @classmethod
